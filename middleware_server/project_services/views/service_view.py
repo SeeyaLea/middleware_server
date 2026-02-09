@@ -52,7 +52,7 @@ from project_services.services.unpuzzle_service import (
 )
 
 
-class ServiceView(object):
+class ServiceView():
     """
     服务管理视图类
 
@@ -86,11 +86,9 @@ class ServiceView(object):
         except (ValueError, SyntaxError):
             return []
 
-    def add_service(self, body):
+    def add_service(self, request: service_schema.AddServiceRequest):
         """添加服务"""
         try:
-            # 参数验证
-            request = service_schema.AddServiceRequest(**body)
             org_id = request.res_data.org_id
             user_id = request.res_data.user_id
 
@@ -256,7 +254,7 @@ class ServiceView(object):
             if failed_services:
                 return result_json(
                     RE_FAILED,
-                    f"UnPuzzle 服务注销失败，无法删除服务",
+                    "UnPuzzle 服务注销失败，无法删除服务",
                     failed_services
                 )
 
