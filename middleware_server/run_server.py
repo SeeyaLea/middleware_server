@@ -5,10 +5,6 @@ date:2025/7/24
 
 from tornado import web
 from tornado.ioloop import IOLoop, PeriodicCallback
-
-# 在导入其他模块之前，先初始化所有模块的数据库表
-# from project_services import init_all_modules
-# init_all_modules()
 from project_services import api
 # from project_services.services.health_check import health_check_running_services
 

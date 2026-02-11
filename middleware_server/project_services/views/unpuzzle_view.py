@@ -78,22 +78,24 @@ class UnPuzzleView(object):
             logo_img = body.get("logo_img", "")
             server_version = body.get("server_version", "1.0.0")
             onnx_path = body.get("onnx_path", "")
+            model_config_path = body.get("model_config_path", None)
             data_type = body.get("data_type", "")
             task_type = body.get("task_type", "")
+            mcp_service_type = body.get("mcp_service_type", "")
 
             # 根据 onnx_path 构建 model_config_path
-            model_config_path = ""
-            if onnx_path:
-                onnx_dir = os.path.dirname(onnx_path)
-                parent_dir = os.path.dirname(onnx_dir)
-                model_config_path = os.path.join(parent_dir, "model_config.yaml")
+            if not model_config_path:
+                if onnx_path:
+                    onnx_dir = os.path.dirname(onnx_path)
+                    parent_dir = os.path.dirname(onnx_dir)
+                    model_config_path = os.path.join(parent_dir, "model_config.yaml")
 
             # 根据 task_type 设置 service_type
             task_type_mapping = {
                 "CLS": "分类模型",
                 "SEG": "分割模型",
             }
-            service_type = task_type_mapping.get(task_type, "AI Copilot")
+            mcp_service_type = task_type_mapping.get(task_type, None)
 
             # 参数校验
             if not server_name:
@@ -119,9 +121,9 @@ class UnPuzzleView(object):
                 org_id=org_id,
                 provider_id=user_id,
                 service_name=server_name,
-                service_type=service_type,
+                service_type="unpuzzle_mcp",
+                mcp_service_type=mcp_service_type,
                 description=server_desc,
-                service_url="",  # 服务URL后续由 MCP 部署服务端返回
                 service_tag=str(server_tag),
                 logo_img=logo_img,
                 visibility=visibility,
@@ -129,7 +131,6 @@ class UnPuzzleView(object):
                 status="DRAFT",  # 初始状态为 DRAFT
                 create_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
                 update_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
-                is_unpuzzle_model=True,
             )
 
             # 添加到 session 并 flush 获取 service_id，但暂不提交

@@ -62,6 +62,8 @@ class AddServiceRequest(BaseModel):
     def model_dump(self, **kwargs):
         """模型序列化"""
         data = super().model_dump(**kwargs)
+        data["org_id"] = self.res_data.org_id
+        data["provider_id"] = self.res_data.user_id
         data.pop("res_data")
         return data
 

@@ -60,7 +60,7 @@ EMAIL_FROM = "xmkj_zabbix@163.com"  # 发出的邮箱
 AUTH_URL = "http://10.201.0.10:10099"
 
 # ===== UnPuzzle MCP部署服务地址 =====
-UNPUZZLE_MCP_BASE_URL = "http://10.100.2.228:8000"
+UNPUZZLE_MCP_BASE_URL = "http://10.100.2.228:13550"
 UNPUZZLE_MCP_REGISTER_URL = f"{UNPUZZLE_MCP_BASE_URL}/register_server"
 UNPUZZLE_MCP_UNREGISTER_URL = f"{UNPUZZLE_MCP_BASE_URL}/unregister_mcp"
 UNPUZZLE_MCP_LOAD_MODEL_URL = f"{UNPUZZLE_MCP_BASE_URL}/user_load_model"
