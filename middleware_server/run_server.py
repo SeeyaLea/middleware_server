@@ -80,12 +80,24 @@ if __name__ == "__main__":
             ("/mid/service/ServiceSubscriptionNum", api.ServiceSubscriptionNum),
             ("/mid/service/ServiceInvokeNum", api.ServiceInvokeNum),
             # PV系统API
-            ("/mid/mcp_service/GetPublicServiceList", api.GetPublicServiceList),
-            ("/mid/mcp_service/PvUserGetMcpList", api.PvUserGetMcpList),
-            ("/mid/mcp_service/PvSubscribeMcp", api.PvSubscribeMcp),
-            ("/mid/mcp_service/PvUnsubscribeMcp", api.PvUnsubscribeMcp),
-            ("/mid/mcp_service/PvStartOrStopMcp", api.PvStartOrStopMcp),
-            ("/mid/mcp_service/PvGetApiKey", api.PvStartOrStopMcp),
+            (
+                "/mid/mcp_service/PvManageGetMcpList",
+                api.PvManageGetMcpList,
+            ),  # pv管理端获取MCP服务列表
+            (
+                "/mid/mcp_service/PvUserGetMcpList",
+                api.PvUserGetMcpList,
+            ),  # pv用户端获取MCP服务列表
+            ("/mid/mcp_service/UserGetModuleList", api.UserGetModuleList),  # 模型列表
+            ("/mid/mcp_service/PvSubscribeMcp", api.PvSubscribeMcp),  # 订阅MCP服务
+            (
+                "/mid/mcp_service/PvUnsubscribeMcp",
+                api.PvUnsubscribeMcp,
+            ),  # 取消订阅MCP服务
+            (
+                "/mid/mcp_service/PvStartOrStopMcp",
+                api.PvStartOrStopMcp,
+            ),  # 启动、停止MCP服务
             # UnPuzzle API
             ("/mid/unpuzzle/DeployUnPuzzleModel", api.DeployUnPuzzleModel),
             ("/mid/unpuzzle/UnPuzzleDeployCallback", api.UnPuzzleDeployCallback),

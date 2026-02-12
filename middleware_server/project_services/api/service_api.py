@@ -58,7 +58,7 @@ class AddService(BaseHandler):
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
         try:
-            generate_logs(self.request.body, api_name="AddService")
+            # generate_logs(self.request.body, api_name="AddService")
             request, error = self._validate_body(service_schema.AddServiceRequest)
 
             if error:
@@ -70,7 +70,9 @@ class AddService(BaseHandler):
 
         except Exception as e:
             generate_logs(e, log_type="except")
-            result = json.dumps({"status": 202, "data": None, "message": "请求异常,稍后再试!"})
+            result = json.dumps(
+                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+            )
             self.write(result)
             self.finish()
 
@@ -124,7 +126,7 @@ class UpdateService(BaseHandler):
         self.set_header("Server", "TornadoServer/6.4")
         try:
             data = json.loads(self.request.body)  # 获得请求参数
-            generate_logs(data, api_name="UpdateService")
+            # generate_logs(data, api_name="UpdateService")
             result_json = ServiceView().update_service(data)
             self.write(result_json)
         except Exception as e:

@@ -19,7 +19,11 @@ from project_services.utils.public_tools import (
 )
 from project_services.database.redis_connection import redis_connection_method
 from project_services.services.os_logs import LogSprint
-from project_services.config import UNPUZZLE_MCP_REGISTER_URL, UNPUZZLE_MCP_LOAD_MODEL_URL, UNPUZZLE_MCP_UNLOAD_MODEL_URL
+from project_services.config import (
+    UNPUZZLE_MCP_REGISTER_URL,
+    UNPUZZLE_MCP_LOAD_MODEL_URL,
+    UNPUZZLE_MCP_UNLOAD_MODEL_URL,
+)
 from project_services.services.unpuzzle_service import send_unpuzzle_register_request
 
 
@@ -40,7 +44,6 @@ class UnPuzzleView(object):
         """
         self._con = redis_connection_method()
         self.session01 = DBSession()
-
 
     def deploy_unpuzzle_model(self, body):
         """
@@ -544,7 +547,7 @@ class UnPuzzleView(object):
             if model_status not in valid_statuses:
                 return result_json(
                     RE_FAILED,
-                    f"无效的模型状态，必须是以下之一: {', '.join(valid_statuses)}"
+                    f"无效的模型状态，必须是以下之一: {', '.join(valid_statuses)}",
                 )
 
             # 查询服务

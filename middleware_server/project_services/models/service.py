@@ -103,6 +103,7 @@ class ServiceTable(Base):
         comment="模型状态: UNLOADED(未加载), LOADING(加载中), LOADED(已加载), FAILED(加载失败)",
     )
 
+
 class ServiceTagTable(Base):
     """
     MCP标签表

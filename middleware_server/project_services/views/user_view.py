@@ -1087,7 +1087,7 @@ class Users(object):
                     org_id=org_id,
                     org_name=org_name,
                     status="enable",
-                    create_by=create_user_id
+                    create_by=create_user_id,
                 )
             )
             self.session01.commit()

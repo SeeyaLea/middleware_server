@@ -2,18 +2,22 @@
 服务视图相关的 Pydantic Schema 模型
 用于请求参数验证和响应数据序列化
 """
+
 from typing import Any, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class RoleInfo(BaseModel):
     """角色信息"""
+
     id: int
     role_name: str
     role_identity: str
 
+
 class ResDataUser(BaseModel):
     """用户信息"""
+
     user_id: str
     org_id: Optional[str] = None
     org_name: Optional[str] = None
@@ -24,6 +28,7 @@ class ResDataUser(BaseModel):
 
 class AddServiceRequest(BaseModel):
     """注册服务请求参数模型"""
+
     res_data: ResDataUser
     service_name: str
     description: str
@@ -35,7 +40,10 @@ class AddServiceRequest(BaseModel):
     credential_type: Optional[str] = None
     secret_encrypted: Optional[str] = None
     change_log: Optional[str] = None
-    status: Literal["DRAFT", "PENDING", "RUNNING", "MAINTENANCE", "REJECTED", "STOPPED"] | None = None
+    status: (
+        Literal["DRAFT", "PENDING", "RUNNING", "MAINTENANCE", "REJECTED", "STOPPED"]
+        | None
+    ) = None
     service_tag: List[Any] = Field(default_factory=list)
     mcp_service_type: Optional[str] = None
     onnx_path: Optional[str] = None
@@ -70,6 +78,7 @@ class AddServiceRequest(BaseModel):
 
 class DeleteServiceRequest(BaseModel):
     """删除服务请求参数模型"""
+
     res_data: ResDataUser
     current_role: str
     service_id: int
@@ -77,6 +86,7 @@ class DeleteServiceRequest(BaseModel):
 
 class UpdateServiceRequest(BaseModel):
     """更新服务请求参数模型"""
+
     service_id: int
     service_name: str
     description: str
@@ -91,12 +101,14 @@ class UpdateServiceRequest(BaseModel):
 
 class GetServiceDetailRequest(BaseModel):
     """获取服务详情请求参数模型"""
+
     res_data: ResDataUser
     service_id: int
 
 
 class ServiceMarketListIndexs(BaseModel):
     """服务市场列表查询条件"""
+
     search: Optional[str] = Field(default="", description="服务名称搜索关键词")
     role: Literal["admin", "org_admin", "user", "service_provider"] = Field(
         ..., description="当前角色"
@@ -105,7 +117,8 @@ class ServiceMarketListIndexs(BaseModel):
         default="all", description="订阅状态筛选，all(全部)、not_subscribed(未订阅)"
     )
     visibility: Optional[Literal["self", "org", "all"]] = Field(
-        default="all", description="可见性筛选，self(仅自己)、org(本组织)、all(全部可见)"
+        default="all",
+        description="可见性筛选，self(仅自己)、org(本组织)、all(全部可见)",
     )
 
     model_config = ConfigDict(extra="allow")
@@ -113,6 +126,7 @@ class ServiceMarketListIndexs(BaseModel):
 
 class ServiceMarketListRequest(BaseModel):
     """服务市场列表请求参数"""
+
     page: int = Field(default=1, ge=1, description="页码，从1开始")
     page_size: int = Field(default=20, ge=1, le=100, description="每页条数，最大100")
     indexs: ServiceMarketListIndexs
@@ -135,17 +149,20 @@ class ServiceMarketListRequest(BaseModel):
         return v
 
 
-
 class GetServiceListIndexs(BaseModel):
     """获取服务列表查询条件模型"""
+
     role: str
     search: str = ""
+    service_type: Literal["mcp", "unpuzzle_mcp", "vlm", "llm"] = Field(
+        ..., description="服务类型"
+    )
     visibility: Union[List[str], str] = Field(default_factory=list)
     status: Union[List[str], str] = "all"
 
     model_config = ConfigDict(extra="allow")
 
-    @field_validator('visibility', 'status', mode='before')
+    @field_validator("visibility", "status", mode="before")
     @classmethod
     def ensure_list_or_str(cls, v):
         """确保 visibility 和 status 是列表或字符串，不是 set"""
@@ -156,6 +173,7 @@ class GetServiceListIndexs(BaseModel):
 
 class GetServiceListRequest(BaseModel):
     """获取服务列表请求参数模型"""
+
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1)
     indexs: GetServiceListIndexs
@@ -164,6 +182,7 @@ class GetServiceListRequest(BaseModel):
 
 class MySubscribeListIndexs(BaseModel):
     """我的订阅列表查询条件模型"""
+
     search: str = ""
     status: str = ""
 
@@ -172,6 +191,7 @@ class MySubscribeListIndexs(BaseModel):
 
 class MySubscribeListRequest(BaseModel):
     """我的订阅列表请求参数模型"""
+
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=10, ge=1)
     indexs: MySubscribeListIndexs
@@ -180,6 +200,7 @@ class MySubscribeListRequest(BaseModel):
 
 class PublicServiceListIndexs(BaseModel):
     """公开服务列表查询条件模型"""
+
     search: str = ""
     role: str
     status: str = ""
@@ -189,6 +210,7 @@ class PublicServiceListIndexs(BaseModel):
 
 class PublicServiceListRequest(BaseModel):
     """公开服务列表请求参数模型"""
+
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1)
     indexs: PublicServiceListIndexs
@@ -197,6 +219,7 @@ class PublicServiceListRequest(BaseModel):
 
 class StartOrStopServiceRequest(BaseModel):
     """启动或停止服务请求参数模型"""
+
     service_id: int
     status: str
     res_data: ResDataUser
@@ -204,12 +227,14 @@ class StartOrStopServiceRequest(BaseModel):
 
 class ApprovalServiceRequest(BaseModel):
     """审批服务请求参数模型"""
+
     service_id: int
     res_data: ResDataUser
 
 
 class PingServiceRequest(BaseModel):
     """Ping服务请求参数模型"""
+
     service_id: Optional[int] = None
     service_name: str
     secret_encrypted: str = ""
@@ -219,28 +244,33 @@ class PingServiceRequest(BaseModel):
 
 class GetToolListRequest(BaseModel):
     """获取工具列表请求参数模型"""
+
     service_id: int
 
 
 class AddServiceTagRequest(BaseModel):
     """添加服务标签请求参数模型"""
+
     tag_name: str
     res_data: ResDataUser
 
 
 class GetServiceTagListRequest(BaseModel):
     """获取服务标签列表请求参数模型"""
+
     res_data: ResDataUser
 
 
 class DeleteServiceTagRequest(BaseModel):
     """删除服务标签请求参数模型"""
+
     tag_id: int
     res_data: ResDataUser
 
 
 class UserSubscribeServiceRequest(BaseModel):
     """用户订阅服务请求参数模型"""
+
     service_id: int
     res_data: ResDataUser
 
@@ -252,6 +282,7 @@ class UserCancelSubscribeServiceRequest(BaseModel):
 
 class PvStartOrStopRequest(BaseModel):
     """PV启动或停止请求参数模型"""
+
     user_id: str
     service_ids: List[int]
     pv_status: int
@@ -259,12 +290,14 @@ class PvStartOrStopRequest(BaseModel):
 
 class PvUnsubscribeRequest(BaseModel):
     """PV取消订阅请求参数模型"""
+
     user_id: str
     service_ids: List[int]
 
 
 class PvSubscribeRequest(BaseModel):
     """PV订阅请求参数模型"""
+
     user_id: str
     user_email: str
     api_key: str
@@ -273,6 +306,7 @@ class PvSubscribeRequest(BaseModel):
 
 class PublicServiceListIndexsExt(BaseModel):
     """公开服务列表查询条件扩展模型"""
+
     service_name: str = ""
     service_type: str = ""
     sub_status: str = ""
@@ -283,6 +317,7 @@ class PublicServiceListIndexsExt(BaseModel):
 
 class PublicServiceList1Request(BaseModel):
     """公开服务列表1请求参数模型"""
+
     page: int = Field(ge=1)
     page_size: int = Field(ge=1)
     user_id: str = ""
@@ -293,6 +328,7 @@ class PublicServiceList1Request(BaseModel):
 
 class PublicServiceList2Request(BaseModel):
     """公开服务列表2请求参数模型"""
+
     page: int = Field(ge=1)
     page_size: int = Field(ge=1)
     user_id: str = ""
@@ -302,6 +338,7 @@ class PublicServiceList2Request(BaseModel):
 
 class SubscribeServiceListIndexs(BaseModel):
     """订阅服务列表查询条件模型"""
+
     service_name: str = ""
     service_type: str = ""
 
@@ -310,6 +347,7 @@ class SubscribeServiceListIndexs(BaseModel):
 
 class SubscribeServiceListRequest(BaseModel):
     """订阅服务列表请求参数模型"""
+
     page: int = Field(ge=1)
     page_size: int = Field(ge=1)
     user_id: str = ""

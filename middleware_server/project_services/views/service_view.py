@@ -48,11 +48,12 @@ from project_services.services.os_logs import LogSprint
 from project_services.services.user_service import token_auth, add_hide_user
 from project_services.services.unpuzzle_service import (
     send_unpuzzle_register_request,
-    send_unpuzzle_unregister_request
+    send_unpuzzle_unregister_request,
 )
+from project_services.services.llm import test_openai_connectivity_sync
 
 
-class ServiceView():
+class ServiceView:
     """
     服务管理视图类
 
@@ -88,54 +89,69 @@ class ServiceView():
 
     def add_service(self, request: service_schema.AddServiceRequest):
         """添加服务"""
+        # 用于记录 commit 之后需要执行的副作用操作（消息发送、线程启动等）
+        post_commit_actions = []
         try:
             org_id = request.res_data.org_id
             user_id = request.res_data.user_id
 
             # 非草稿状态需要验证服务可用性
             if request.status != "DRAFT":
-                ping_result = ping_mcp_ser(
-                    request.secret_encrypted,
-                    request.credential_type,
-                    request.service_url,
-                )
-                if not ping_result:
-                    return result_json(RE_FAILED, "服务无法访问,提交无效")
+                if request.service_type in ("vlm", "llm"):
+                    # VLM/LLM 服务：测试 OpenAI 兼容接口连通性
+                    success, message, _ = test_openai_connectivity_sync(
+                        request.service_url,
+                        request.secret_encrypted,
+                        request.service_name,
+                    )
+                    if not success:
+                        return result_json(RE_FAILED, message)
+                else:
+                    ping_result = ping_mcp_ser(
+                        request.secret_encrypted,
+                        request.credential_type,
+                        request.service_url,
+                    )
+                    if not ping_result:
+                        return result_json(RE_FAILED, "服务无法访问,提交无效")
 
             # 创建服务记录
             service_info = ServiceTable(
-                org_id=org_id,
-                provider_id=user_id,
                 **request.model_dump(),
             )
             self.session01.add(service_info)
             self.session01.flush()  # 获取service_id但不提交事务
 
-            # 根据状态处理审核流程
             if request.status == "DRAFT":
-                # 发起部署请求
-                deploy_request = {
-                    "service_id": service_info.service_id,
-                    "server_name": service_info.service_name,
-                    "server_desc": service_info.description,
-                    "data_type": service_info.data_type,
-                    "task_type": service_info.task_type,
-                    "onnx_path": service_info.onnx_path,
-                    "model_config_path": service_info.model_config_path,
-                }
-                success, response_data = send_unpuzzle_register_request(**deploy_request)
-                if not success:
-                    return result_json(RE_FAILED, response_data)
-
-            else:
-                if request.service_type == "mcp" or request.service_type == "unpuzzle_mcp":
-                    # 异步获取MCP工具
-                    thread = threading.Thread(
-                        target=get_mcp_tools,
-                        args=({"service_id": service_info.service_id},),
-                        daemon=True
+                if request.service_type == "unpuzzle_mcp":
+                    # 发起部署请求
+                    deploy_request = {
+                        "service_id": service_info.service_id,
+                        "server_name": service_info.service_name,
+                        "server_desc": service_info.description,
+                        "data_type": service_info.data_type,
+                        "task_type": service_info.task_type,
+                        "onnx_path": service_info.onnx_path,
+                        "model_config_path": service_info.model_config_path,
+                    }
+                    success, response_data = send_unpuzzle_register_request(
+                        **deploy_request
                     )
-                    thread.start()
+                    if not success:
+                        # 部署失败，回滚数据库
+                        self.session01.rollback()
+                        return result_json(RE_FAILED, response_data)
+            else:
+                if request.service_type in ("mcp", "unpuzzle_mcp"):
+                    # 延迟到 commit 之后再启动线程，避免事务回滚时线程已在运行
+                    service_id = service_info.service_id
+                    post_commit_actions.append(
+                        lambda sid=service_id: threading.Thread(
+                            target=get_mcp_tools,
+                            args=({"service_id": sid},),
+                            daemon=True,
+                        ).start()
+                    )
 
                 # 构建审核数据
                 approve_body = {
@@ -151,19 +167,37 @@ class ServiceView():
                 # 判断是否自动审核
                 if get_org_auto_config("service_register_auto", org_id):
                     # 自动审核通过
-                    add_approved_record(user_id, org_id, "service_approve", approve_body)
-                    send_approve_msg(user_id, "service_approve", "APPROVED")
+                    add_approved_record(
+                        user_id, org_id, "service_approve", approve_body
+                    )
                     service_info.status = "RUNNING"
                     service_info.approve_by = "auto"
-                    service_info.approve_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    service_info.approve_date = datetime.now().strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    )
+                    # 消息发送延迟到 commit 之后，确保数据已持久化
+                    post_commit_actions.append(
+                        lambda: send_approve_msg(user_id, "service_approve", "APPROVED")
+                    )
                 else:
                     # 提交审核请求
                     add_approve(user_id, org_id, "service_approve", approve_body)
-                    send_request_msg("service_approve", org_id)
                     service_info.status = "PENDING"
+                    # 消息发送延迟到 commit 之后
+                    post_commit_actions.append(
+                        lambda: send_request_msg("service_approve", org_id)
+                    )
 
             # 提交事务
             self.session01.commit()
+
+            # 事务提交成功后，执行 消息发送、获取mcp工具
+            for action in post_commit_actions:
+                try:
+                    action()
+                except Exception as e:
+                    LogSprint.error("commit 后副作用执行失败: %s", str(e))
+
             return result_json(RE_SUCCESS, "添加服务成功")
 
         except ValidationError as validation_error:
@@ -173,7 +207,7 @@ class ServiceView():
         except Exception as e:
             self.session01.rollback()
             LogSprint.error(
-                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
+                "在 %s 的第 %d 行发生错误: %s",
                 __file__,
                 traceback.extract_stack()[-1].lineno,
                 str(e),
@@ -182,7 +216,6 @@ class ServiceView():
             return result_json(RE_FAILED, "添加服务失败")
         finally:
             self.session01.close()
-
 
     # 删除服务
     def delete_service(self, body):
@@ -217,9 +250,7 @@ class ServiceView():
             if current_role == "admin":
                 pass
             elif current_role == "org_admin":
-                result.filter(
-                    ServiceTable.org_id == request.res_data.org_id
-                )
+                result = result.filter(ServiceTable.org_id == request.res_data.org_id)
             elif current_role == "service_provider":
                 result = result.filter(ServiceTable.provider_id == user_id)
             else:
@@ -236,26 +267,28 @@ class ServiceView():
             for service in services_to_delete:
                 if service.service_type == "unpuzzle_mcp":
                     # 向 UnPuzzle MCP 服务端发送注销服务请求
-                    success, response_data = send_unpuzzle_unregister_request(service.service_id)
+                    success, response_data = send_unpuzzle_unregister_request(
+                        service.service_id
+                    )
                     if not success:
                         LogSprint.error(
                             "服务 %s (ID: %s) 注销请求失败: %s",
                             service.service_name,
                             service.service_id,
-                            response_data
+                            response_data,
                         )
-                        failed_services.append({
-                            "service_id": service.service_id,
-                            "service_name": service.service_name,
-                            "error": response_data
-                        })
+                        failed_services.append(
+                            {
+                                "service_id": service.service_id,
+                                "service_name": service.service_name,
+                                "error": response_data,
+                            }
+                        )
 
             # 如果有注销失败的服务，返回错误，不删除任何记录
             if failed_services:
                 return result_json(
-                    RE_FAILED,
-                    "UnPuzzle 服务注销失败，无法删除服务",
-                    failed_services
+                    RE_FAILED, "UnPuzzle 服务注销失败，无法删除服务", failed_services
                 )
 
             # 所有注销请求成功（或没有 unpuzzle_mcp 服务），删除数据库记录
@@ -328,7 +361,14 @@ class ServiceView():
                 self.session01.commit()
                 # 更新工具列表
                 data = {"service_id": request.service_id}
-                _thread.start_new_thread(get_mcp_tools, (data,))  # 获取工具
+                # _thread.start_new_thread(get_mcp_tools, (data,))  # 获取工具
+                # 异步获取MCP工具
+                thread = threading.Thread(
+                    target=get_mcp_tools,
+                    args=(data,),
+                    daemon=True,
+                )
+                thread.start()
                 return result_json(RE_SUCCESS, "更新服务成功")
             return result_json(RE_FAILED, "组织内不存在该MCP服务")
         except Exception as e:
@@ -542,11 +582,18 @@ class ServiceView():
 
                 file_count = result.count()
                 services = result.offset((page - 1) * page_size).limit(page_size).all()
-                ser_list = [self._build_service_dict(ser, org_name, ser_ids) for ser in services]
+                ser_list = [
+                    self._build_service_dict(ser, org_name, ser_ids) for ser in services
+                ]
             else:
                 return result_json(RE_FAILED, "用户权限不足")
 
-            data = {"page": page, "page_size": page_size, "total": file_count, "records": ser_list}
+            data = {
+                "page": page,
+                "page_size": page_size,
+                "total": file_count,
+                "records": ser_list,
+            }
             return result_json(RE_SUCCESS, "查询MCP服务列表成功", data)
 
         except Exception as e:
@@ -587,11 +634,13 @@ class ServiceView():
             page = request.page
             page_size = request.page_size
             current_role = request.indexs.role
+            service_type = request.indexs.service_type
             service_name = request.indexs.search
             visibility = request.indexs.visibility
             status = request.indexs.status
 
             result = self.session01.query(ServiceTable).filter(
+                ServiceTable.service_type == service_type,
                 ServiceTable.service_name.like("%" + service_name + "%"),
                 ServiceTable.status != "DELETED",
             )
@@ -737,7 +786,9 @@ class ServiceView():
                         "service_name": ser.service_name,
                         "description": ser.description,
                         "service_url": ser.service_url,
-                        "service_tag": self._parse_service_tag(ser.service_tag),  # 获取标签名称
+                        "service_tag": self._parse_service_tag(
+                            ser.service_tag
+                        ),  # 获取标签名称
                         "ser_tag_name": self.get_service_tag_name(
                             self._parse_service_tag(ser.service_tag)
                         ),
@@ -821,7 +872,9 @@ class ServiceView():
                             "service_name": ser.service_name,
                             "status": ser.status,
                             "description": ser.description,
-                            "service_tag": self._parse_service_tag(ser.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                ser.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(ser.service_tag)
                             ),
@@ -906,7 +959,9 @@ class ServiceView():
                             "status": status,
                             "org_name": org_name,
                             "description": ser.description,
-                            "service_tag": self._parse_service_tag(ser.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                ser.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(ser.service_tag)
                             ),
@@ -1021,7 +1076,7 @@ class ServiceView():
 
             service_id = request.service_id
             user_id = request.res_data.user_id
-            org_id = request.res_data.org_info.org_id
+            org_id = request.res_data.org_id
             _info = (
                 self.session01.query(ServiceTable)
                 .filter(ServiceTable.service_id == service_id)
@@ -1346,10 +1401,10 @@ class ServiceView():
 
             service_id = request.service_id
             user_id = request.res_data.user_id
-            org_id = request.res_data.org_info.org_id
-            org_name = request.res_data.org_info.org_name
+            org_id = request.res_data.org_id
+            org_name = request.res_data.org_name
             role_info = request.res_data.role_info
-            role_list = [item["role_identity"] for item in role_info]
+            role_list = [item.role_identity for item in role_info]
             if "admin" in role_list:
                 return result_json(RE_FAILED, "超管无法订阅服务")
             # 判断是否存在该服务ID,
@@ -1995,7 +2050,9 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(item2.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                item2.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(item2.service_tag)
                             ),
@@ -2020,7 +2077,9 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(item2.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                item2.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(item2.service_tag)
                             ),
@@ -2122,7 +2181,9 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(item2.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                item2.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(item2.service_tag)
                             ),
@@ -2148,7 +2209,9 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(item2.service_tag),  # 服务标签
+                            "service_tag": self._parse_service_tag(
+                                item2.service_tag
+                            ),  # 服务标签
                             "ser_tag_name": self.get_service_tag_name(
                                 self._parse_service_tag(item2.service_tag)
                             ),

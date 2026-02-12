@@ -11,6 +11,7 @@ t_user_service_tools_view = Table(
     Column("user_id", String(255)),
     Column("subscribe_status", String(255)),
     Column("service_name", String(255)),
+    Column("service_type", String(255)),
     Column("service_url", Text),
     Column("credential_type", String(255)),
     Column("secret_encrypted", Text),

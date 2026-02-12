@@ -21,53 +21,24 @@ def get_apikey_call_log_model(api_key: str):
     Returns:
         动态生成的 ORM 模型类
     """
+
     # 动态创建模型类
     class ApiKeyCallLog(Base):
         __tablename__ = api_key
         __table_args__ = {"extend_existing": True}
 
-        id = Column(
-            Integer,
-            primary_key=True,
-            comment="表自增id",
-            autoincrement=True
-        )
-        api_key_id = Column(
-            Integer,
-            comment="关联的 api_key 表主键ID"
-        )
+        id = Column(Integer, primary_key=True, comment="表自增id", autoincrement=True)
+        api_key_id = Column(Integer, comment="关联的 api_key 表主键ID")
         request_method = Column(
-            String(50),
-            comment="请求方法，如 GET、POST、PUT、DELETE 等"
+            String(50), comment="请求方法，如 GET、POST、PUT、DELETE 等"
         )
-        request_params = Column(
-            Text,
-            comment="请求参数，JSON格式存储"
-        )
-        service_id = Column(
-            Integer,
-            comment="服务ID"
-        )
-        service_tool_id = Column(
-            Integer,
-            comment="服务工具ID"
-        )
-        response_code = Column(
-            Integer,
-            comment="响应状态码"
-        )
-        request_time = Column(
-            String(50),
-            comment="请求时间，格式: YYYY-MM-DD HH:MM:SS"
-        )
-        request_msec = Column(
-            Float,
-            comment="请求耗时，单位毫秒"
-        )
-        error_type = Column(
-            String(255),
-            comment="错误类型，成功时为空"
-        )
+        request_params = Column(Text, comment="请求参数，JSON格式存储")
+        service_id = Column(Integer, comment="服务ID")
+        service_tool_id = Column(Integer, comment="服务工具ID")
+        response_code = Column(Integer, comment="响应状态码")
+        request_time = Column(String(50), comment="请求时间，格式: YYYY-MM-DD HH:MM:SS")
+        request_msec = Column(Float, comment="请求耗时，单位毫秒")
+        error_type = Column(String(255), comment="错误类型，成功时为空")
 
     return ApiKeyCallLog
 
@@ -142,7 +113,7 @@ def insert_call_log(api_key: str, log_data: dict):
             response_code=log_data.get("response_code"),
             request_time=log_data.get("request_time"),
             request_msec=log_data.get("request_msec"),
-            error_type=log_data.get("error_type")
+            error_type=log_data.get("error_type"),
         )
         session.add(log_record)
         session.commit()

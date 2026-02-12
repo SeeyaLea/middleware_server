@@ -33,7 +33,7 @@ from project_services.models.apikey import ApiKeysTable
 from project_services.schema.user_service_tools_view import (
     t_user_service_tools_view,
 )
-from project_services.models.service import McpToolsTable
+from project_services.models.service import McpToolsTable, ServiceTable
 from project_services.database.pg_connection import DBSession, AK_DBSession
 from project_services.utils.public_tools import (
     RE_EXCEPT,
@@ -430,6 +430,12 @@ class ApikeyViews(object):
                     .filter(t_user_service_tools_view.c.subscribe_status == "APPROVED")
                     .filter(
                         or_(
+                            t_user_service_tools_view.c.service_type == "mcp",
+                            t_user_service_tools_view.c.service_type == "unpuzzle_mcp"
+                        )
+                    )
+                    .filter(
+                        or_(
                             t_user_service_tools_view.c.server_status == "RUNNING",
                             t_user_service_tools_view.c.server_status == "APPROVED",
                         )
@@ -473,6 +479,33 @@ class ApikeyViews(object):
                     "tool_original_name": temp_info.tool_name,
                 }
                 return result_json(RE_SUCCESS, "获取成功", service_info)
+            elif request_mothod == "llm/call":
+                # 判断是否到每分钟最大调用次数
+                if not self._check_sliding_window_rate_limit(
+                    apikey, apikey_info.rate_limit
+                ):
+                    return result_json(RE_EXCEPT, "每分钟调用次数已达上限")
+                # 根据 service_name 查询服务信息
+                temp_info = (
+                    self.session01.query(t_user_service_tools_view)
+                    .filter(t_user_service_tools_view.c.user_id == user_id)
+                    .filter(t_user_service_tools_view.c.subscribe_status == "APPROVED")
+                    .filter(t_user_service_tools_view.c.service_name == tool_name)
+                    .filter(
+                        t_user_service_tools_view.c.service_type.in_(("vlm", "llm"))
+                    )
+                    .first()
+                )
+                if not temp_info:
+                    return result_json(RE_EXCEPT, f"未找到已订阅的服务: {tool_name}")
+                service_info = {
+                    "service_id": temp_info.service_id,
+                    "service_name": temp_info.service_name,
+                    "service_url": temp_info.service_url,
+                    "credential_type": temp_info.credential_type,
+                    "secret_encrypted": temp_info.secret_encrypted,
+                }
+                return result_json(RE_SUCCESS, "获取成功", service_info)
             else:
                 return result_json(RE_SUCCESS, "通过")
         except Exception as e:
@@ -508,6 +541,7 @@ class ApikeyViews(object):
             JSON格式的响应结果，包含日志处理结果信息
         """
         try:
+
             apikey = body["apikey"]
             temp01 = (
                 self.session01.query(ApiKeysTable)
@@ -528,16 +562,29 @@ class ApikeyViews(object):
                 "service_id": body.get("service_id", ""),
                 "tool_name": body.get("tool_name", ""),
             }
-            temp02 = (
-                self.session01.query(McpToolsTable)
-                .filter(McpToolsTable.service_id == log_info["service_id"])
-                .filter(McpToolsTable.tool_name == log_info["tool_name"])
+            # 先查询服务类型
+            service_info = (
+                self.session01.query(ServiceTable)
+                .filter(ServiceTable.service_id == log_info["service_id"])
                 .first()
             )
-            if not temp02:
-                return result_json(RE_EXCEPT, "工具不存在")
-            else:
+            if not service_info:
+                return result_json(RE_EXCEPT, "服务不存在")
+
+            # 仅 mcp 和 unpuzzle_mcp 类型需要查询工具表
+            if service_info.service_type in ("mcp", "unpuzzle_mcp"):
+                temp02 = (
+                    self.session01.query(McpToolsTable)
+                    .filter(McpToolsTable.service_id == log_info["service_id"])
+                    .filter(McpToolsTable.tool_name == log_info["tool_name"])
+                    .first()
+                )
+                if not temp02:
+                    return result_json(RE_EXCEPT, "工具不存在")
                 log_info["tool_id"] = temp02.tool_id
+            else:
+                # vlm/llm 类型服务无工具 ID
+                log_info["tool_id"] = None
             _thread.start_new_thread(_apikey_call_log, (log_info,))
             _thread.start_new_thread(_response_log, (log_info,))
             _thread.start_new_thread(_user_api_call_log, (log_info,))

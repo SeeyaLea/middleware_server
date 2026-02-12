@@ -43,7 +43,9 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 logger.addHandler(log_handler)
 
-logging.basicConfig(level=logging.INFO, format=LOG_FORMAT, filename=filename, filemode="a+")
+logging.basicConfig(
+    level=logging.INFO, format=LOG_FORMAT, filename=filename, filemode="a+"
+)
 LogSprint = logger
 
 

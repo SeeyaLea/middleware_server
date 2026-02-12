@@ -169,6 +169,7 @@ class UnloadUnPuzzleModel(web.RequestHandler):
             )
             self.write(result_json)
 
+
 class UpdateModelStatus(web.RequestHandler):
     """
     更新 UnPuzzle 模型状态接口

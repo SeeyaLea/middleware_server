@@ -331,8 +331,12 @@ def check_permission(res_body):
                 .first()
             )
             if org:
+                user_info["org_id"] = org.org_id
+                user_info["org_name"] = org.org_name
                 user_info["org_info"] = {"org_id": org.org_id, "org_name": org.org_name}
             else:
+                user_info["org_id"] = ""
+                user_info["org_name"] = ""
                 user_info["org_info"] = {"org_id": "", "org_name": ""}
             roles = (
                 session01.query(UserRoleTable)
@@ -423,6 +427,10 @@ def token_decrypt(token):
         list: 解析结果，[1, result]表示成功，[0, message]表示失败
     """
     try:
+        # 前置校验：token 必须是非空字符串且包含 3 段（header.payload.signature）
+        if not token or not isinstance(token, str) or token.count(".") != 2:
+            LogSprint.warning("收到无效token格式: %s", repr(token)[:50])
+            return [0, "token错误，请重新登录"]
         result = jwt.decode(token, "9kC6x7icTxxG8nWE", algorithms=["HS256"])
         return [1, result]
     except Exception as e:

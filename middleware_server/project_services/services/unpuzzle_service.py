@@ -1,7 +1,11 @@
 import requests
 
 from project_services.services.os_logs import LogSprint
-from project_services.config import UNPUZZLE_MCP_REGISTER_URL, UNPUZZLE_MCP_UNREGISTER_URL
+from project_services.config import (
+    UNPUZZLE_MCP_REGISTER_URL,
+    UNPUZZLE_MCP_UNREGISTER_URL,
+)
+
 
 def send_unpuzzle_register_request(
     service_id,

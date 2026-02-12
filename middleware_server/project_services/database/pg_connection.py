@@ -46,6 +46,7 @@ ak_engine = create_engine(
 )
 AK_DBSession = sessionmaker(bind=ak_engine)  # 创建DBSession类型,使用工厂模式
 
+
 @contextmanager
 def get_db_session():
     """创建主业务数据库连接会话"""
@@ -72,6 +73,7 @@ def get_ak_db_session():
         raise e
     finally:
         session.close()
+
 
 # pool_size: 连接池大小；22
 # pool_recycle:连接回收时间，这个值必须要比数据库自身配置的interactive_timeout值小；
