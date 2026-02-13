@@ -1894,7 +1894,7 @@ class ExtCallServiceView(ServiceView):
         finally:
             self.session01.close()
 
-    def pv_unsubscribe_mcp(self, body):
+    def pv_unsubscribe_service(self, body):
         """
         外部调用MCP取消订阅接口
 
@@ -1931,7 +1931,7 @@ class ExtCallServiceView(ServiceView):
         finally:
             self.session01.close()
 
-    def pv_subscribe_mcp(self, body):
+    def pv_subscribe_service(self, body):
         """
         外部调用MCP订阅接口
 
