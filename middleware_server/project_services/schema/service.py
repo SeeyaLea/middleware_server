@@ -120,6 +120,9 @@ class ServiceMarketListIndexs(BaseModel):
         default="all",
         description="可见性筛选，self(仅自己)、org(本组织)、all(全部可见)",
     )
+    service_type: Literal["mcp", "unpuzzle_mcp", "vlm", "llm"] = Field(
+        ..., description="服务类型"
+    )
 
     model_config = ConfigDict(extra="allow")
 

@@ -246,7 +246,8 @@ class ApproveViews(object):
                     .filter(UsersTable.user_id == temp["submitted_by"])
                     .first()
                 )
-                temp["user_name"] = user_info.user_name
+                print(user_info)
+                temp["user_name"] = user_info.user_name if user_info else None
                 temp["req_type_name"] = approve_type_dict.get(temp["req_type"], "")
                 data_list.append(temp)
             data = {

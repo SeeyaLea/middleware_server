@@ -21,6 +21,7 @@ class UsersTable(Base):
     org_id = Column(String(255), comment="所属组织id")
     password = Column(String(255), comment="密码")
     user_email = Column(String(255), comment="邮箱")
+    authorization_code = Column(String(255), comment="授权码")
     create_at = Column(
         DateTime(timezone=True),
         server_default=func.current_timestamp(),

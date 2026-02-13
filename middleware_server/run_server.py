@@ -77,8 +77,8 @@ if __name__ == "__main__":
             ("/mid/service/AddServiceTags", api.AddServiceTags),
             ("/mid/service/DeleteServiceTags", api.DeleteServiceTags),
             ("/mid/service/GetServiceTagsList", api.GetServiceTagsList),
-            ("/mid/service/ServiceSubscriptionNum", api.ServiceSubscriptionNum),
-            ("/mid/service/ServiceInvokeNum", api.ServiceInvokeNum),
+            ("/mid/service/ServiceSubscriptionNum", api.ServiceSubscriptionNum), # MCP订阅量统计图
+            ("/mid/service/ServiceInvokeNum", api.ServiceInvokeNum), # MCP调用量统计图
             # PV系统API
             (
                 "/mid/mcp_service/PvManageGetMcpList",

@@ -806,24 +806,39 @@ class ConsoleStatistics(object):
         """
         try:
             server_id = body["service_id"]
-            day_ago = datetime.now().date() - timedelta(days=29)
+            today = datetime.now().date()
+            start_date = today - timedelta(days=29)
+            start_time = datetime.combine(start_date, time.min)
+            end_time = datetime.combine(today, time.max)
+
+            # 一次查询获取30天内每天的订阅数量
+            date_col = func.date(UserServiceTable.subscribe_date)
+            results = (
+                self.session01.query(
+                    date_col.label("sub_date"),
+                    func.count().label("sub_count"),
+                )
+                .filter(
+                    UserServiceTable.service_id == server_id,
+                    UserServiceTable.subscribe_date >= start_time,
+                    UserServiceTable.subscribe_date <= end_time,
+                )
+                .group_by(date_col)
+                .all()
+            )
+
+            # 将查询结果转为 {日期字符串: 订阅数} 的字典
+            date_count_map = {str(row.sub_date): row.sub_count for row in results}
+
+            # 按日期顺序生成 x_data 和 y_data，无数据的日期填 0
             x_data = []
             y_data = []
             for i in range(30):
-                x_data.append(day_ago.strftime("%Y-%m-%d"))
-                start_time = datetime.combine(day_ago, time.min)
-                end_time = datetime.combine(day_ago, time.max)
-                server_count = (
-                    self.session01.query(UserServiceTable)
-                    .filter(
-                        UserServiceTable.service_id == server_id,
-                        UserServiceTable.subscribe_date >= start_time,
-                        UserServiceTable.subscribe_date <= end_time,
-                    )
-                    .count()
-                )
-                y_data.append(server_count)
-                day_ago = day_ago + timedelta(days=1)
+                day = start_date + timedelta(days=i)
+                day_str = day.strftime("%Y-%m-%d")
+                x_data.append(day_str)
+                y_data.append(date_count_map.get(day_str, 0))
+
             res_data = {"x_data": x_data, "y_data": y_data}
             return result_json(RE_SUCCESS, "获取MCP订阅数量成功", res_data)
         except Exception as e:
@@ -850,28 +865,36 @@ class ConsoleStatistics(object):
         """
         try:
             server_id = body["service_id"]
-            day_ago = datetime.now().date() - timedelta(days=29)
+            today = datetime.now().date()
+            start_date = today - timedelta(days=29)
+
+            # 一次查询获取30天内所有日期的调用总量
+            results = (
+                self.session01.query(
+                    UserApiCallLogsTable.create_date,
+                    func.sum(UserApiCallLogsTable.num).label("total_num"),
+                )
+                .filter(
+                    UserApiCallLogsTable.mcp_id == server_id,
+                    UserApiCallLogsTable.create_date >= start_date.strftime("%Y-%m-%d"),
+                    UserApiCallLogsTable.create_date <= today.strftime("%Y-%m-%d"),
+                )
+                .group_by(UserApiCallLogsTable.create_date)
+                .all()
+            )
+
+            # 将查询结果转为 {日期字符串: 调用量} 的字典
+            date_num_map = {str(row.create_date): row.total_num for row in results}
+
+            # 按日期顺序生成 x_data 和 y_data，无数据的日期填 0
             x_data = []
             y_data = []
             for i in range(30):
-                day_ago_str = day_ago.strftime("%Y-%m-%d")
-                x_data.append(day_ago_str)
-                server = (
-                    self.session01.query(
-                        func.sum(UserApiCallLogsTable.num).label("total_num")
-                    )
-                    .filter(
-                        UserApiCallLogsTable.mcp_id == server_id,
-                        UserApiCallLogsTable.create_date == day_ago_str,
-                    )
-                    .group_by(UserApiCallLogsTable.mcp_id)
-                    .first()
-                )
-                if server:
-                    y_data.append(server.total_num)
-                else:
-                    y_data.append(0)
-                day_ago = day_ago + timedelta(days=1)
+                day = start_date + timedelta(days=i)
+                day_str = day.strftime("%Y-%m-%d")
+                x_data.append(day_str)
+                y_data.append(date_num_map.get(day_str, 0))
+
             res_data = {"x_data": x_data, "y_data": y_data}
             return result_json(RE_SUCCESS, "获取MCP调用数量成功", res_data)
         except Exception as e:

@@ -340,7 +340,6 @@ class Users(object):
                         org_id=org_id,
                         org_name=org_name,
                         status="enable",
-                        create_date=make_now_datetime(),
                         create_by=user_id,
                         authorization_code=org_authorization_code,
                     )
@@ -351,12 +350,11 @@ class Users(object):
                 self.session01.add(
                     UsersTable(
                         user_id=user_id,
+                        org_id=org_id,
                         user_name=user_name,
                         user_email=user_email,
-                        password=get_md5(get_md5(password)),
+                        password=password,
                         status="enable",
-                        org_id=org_id,
-                        create_date=make_now_datetime(),
                         authorization_code=user_authorization_code,
                     )
                 )
@@ -388,9 +386,8 @@ class Users(object):
                         user_id=user_id,
                         user_name=user_name,
                         user_email=user_email,
-                        password=get_md5(get_md5(password)),
-                        status="deleted",
-                        create_date=make_now_datetime(),
+                        password=password,
+                        status="deleted"
                     )
                 )
                 self.session01.commit()
@@ -476,7 +473,7 @@ class Users(object):
             )
             if not user_info:
                 return result_json(RE_FAILED, "用户不存在")
-            user_info.password = get_md5(get_md5(password))
+            user_info.password = password
             user_info.update_time = make_now_datetime()
             self.session01.commit()
             url = AUTH_URL + "/AuthCenter/UpdateUserInfo"
@@ -540,7 +537,7 @@ class Users(object):
                 return result_json(RE_FAILED, "邮箱验证码不正确")
             else:  # 删除邮件缓存
                 self._con.delete(email_id)
-            user_info.password = get_md5(get_md5(password))
+            user_info.password = password
             self.session01.commit()
             url = AUTH_URL + "/AuthCenter/UpdateUserInfo"
             res_data = {
@@ -674,31 +671,33 @@ class Users(object):
             if is_user:
                 return result_json(RE_FAILED, "邮箱已存在")
             user_id = generate_ulid()
-            # user_authorization_code = generate_ulid()
-            self.session01.add(
-                UsersTable(
-                    user_id=user_id,
-                    org_id=org_id,
-                    user_name=user_name,
-                    user_email=user_email,
-                    password=get_md5(get_md5(password)),
-                    status="enable",
-                    # create_date=make_now_datetime(),
-                    # authorization_code=user_authorization_code,
-                )
-            )
+            url = AUTH_URL + "/AuthCenter/RegisterUser"
+            res_data = {"user_name": user_name, "phone": "", "user_email": user_email, "password": password}
+            response = request_auth(url, res_data)
+            if response["status"] == 200:
+                user_id = response["data"]["user_id"]
+            else:
+                return response
+            user_authorization_code = generate_ulid()
+            self.session01.add(UsersTable(
+                user_id=user_id,
+                org_id=org_id,
+                user_name=user_name,
+                user_email=user_email,
+                password=password,
+                status="enable",
+                authorization_code=user_authorization_code
+            ))
             self.session01.commit()
             for item in roles:
-                self.session01.add(
-                    UserRoleTable(
-                        role_identity=item["role_identity"],
-                        role_name=item["role_name"],
-                        user_id=user_id,
-                        org_id=org_id,
-                    )
-                )
+                self.session01.add(UserRoleTable(
+                    role_identity=item["role_identity"],
+                    role_name=item["role_name"],
+                    user_id=user_id,
+                    org_id=org_id
+                ))
                 self.session01.commit()
-            # 创建用户分表
+            #创建用户分表
             create_table_if_not_exists(user_id)
             return result_json(RE_SUCCESS, "创建用户成功")
         except Exception as e:
@@ -768,7 +767,7 @@ class Users(object):
                             org_id=org_id,
                             user_name=user_name,
                             user_email=user_email,
-                            password=get_md5(get_md5(password)),
+                            password=password,
                             status="enable",
                             create_date=make_now_datetime(),
                             authorization_code=user_authorization_code,
@@ -1076,7 +1075,7 @@ class Users(object):
                     user_id=user_id,
                     user_name=user_name,
                     user_email=user_email,
-                    password=get_md5(get_md5(password)),
+                    password=password,
                     org_id=org_id,
                     status="enable",
                 )

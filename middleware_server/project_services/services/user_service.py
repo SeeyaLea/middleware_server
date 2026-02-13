@@ -311,11 +311,12 @@ def check_permission(res_body):
         if token_auth_res[0] == 1:
             user_info = token_auth_res[1]
             # 判断当前token里的用户信息是否有效
-            temp_info = (
-                session01.query(UsersTable)
-                .filter(UsersTable.user_id == str(user_info["user_id"]))
-                .first()
-            )
+            # temp_info = (
+            #     session01.query(UsersTable)
+            #     .filter(UsersTable.user_id == str(user_info["user_id"]))
+            #     .first()
+            # )
+            temp_info = session01.query(UsersTable).filter(UsersTable.user_id == str(user_info["user_id"]),UsersTable.status!="deleted").first()
             if temp_info is None:
                 return [False, "当前用户不存在"]
             elif temp_info.status != "enable":
@@ -526,9 +527,13 @@ def create_org(status, data):
         user_id = data["user_id"]
         # 去统一认证平台修改用户状态，没审批之前状态为deleted
         url = AUTH_URL + "/AuthCenter/RegisterUser"
-        res_data = {"user_id": user_id, "type": "status"}
+        # res_data = {"user_id": user_id, "type": "status"}
         if status == True:  # 审批通过
-            res_data["status"] = "enable"
+            # res_data["status"] = "enable"
+            user = session01.query(UsersTable).filter(
+                    UsersTable.user_id == user_id
+                ).first()
+            res_data = {"user_name": user.user_name, "phone": "", "user_email": user.user_email, "password": user.password, "status": "enable"}
             response = request_auth(url, res_data)
             if response["status"] == 200:
                 # 修改用户状态为enable
@@ -551,7 +556,6 @@ def create_org(status, data):
                         org_id=org_id,
                         org_name=data["org_name"],
                         status="enable",
-                        create_date=make_now_datetime(),
                         create_by=user_id,
                         authorization_code=org_authorization_code,
                     )

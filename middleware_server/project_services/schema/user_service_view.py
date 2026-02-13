@@ -17,6 +17,7 @@ t_user_service_view = Table(
     Column("description", Text),
     Column("service_url", Text),
     Column("service_tag", Text),
+    Column("service_type", Text),
     Column("logo_img", Text),
     Column("credential_type", String(255)),
     Column("secret_encrypted", Text),

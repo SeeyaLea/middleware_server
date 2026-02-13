@@ -34,6 +34,7 @@ from project_services.models.service import (
     UserServiceTable,
     ServiceTagTable,
 )
+from project_services.models.user import OrganizationsTable
 from project_services.schema.user_service_view import t_user_service_view
 from project_services.schema import service as service_schema
 from project_services.services.msg_service import send_approve_msg, send_request_msg
@@ -44,7 +45,7 @@ from project_services.utils.public_tools import (
     RE_SUCCESS,
 )
 from project_services.database.redis_connection import redis_connection_method
-from project_services.services.os_logs import LogSprint
+from project_services.services.os_logs import LogSprint, generate_logs
 from project_services.services.user_service import token_auth, add_hide_user
 from project_services.services.unpuzzle_service import (
     send_unpuzzle_register_request,
@@ -475,12 +476,16 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    def _build_service_dict(self, ser, org_name=None, subscribed_ids=None):
+    def _build_service_dict(self, ser, subscribed_ids=None):
         """构建服务字典"""
         service_tag = self._parse_service_tag(ser.service_tag)
         status = ser.status
         if subscribed_ids and ser.service_id in subscribed_ids:
             status = "APPROVED"
+        try:
+            ser_tag_name = self.get_service_tag_name(service_tag)
+        except:
+            ser_tag_name = []
         result = {
             "service_id": ser.service_id,
             "logo_img": ser.logo_img,
@@ -488,13 +493,21 @@ class ServiceView:
             "status": status,
             "description": ser.description,
             "service_tag": service_tag,
-            "ser_tag_name": self.get_service_tag_name(service_tag),
+            "ser_tag_name": ser_tag_name,
             "service_url": ser.service_url,
             "subscribed_num": ser.subscribed_num,
             "create_date": datetime.strftime(ser.create_date, "%Y-%m-%d %H:%M:%S"),
         }
-        if org_name:
-            result["org_name"] = org_name
+        # 根据 org_id 查询 org_name
+        org_id = ser.org_id
+        org_query_result = (
+            self.session01.query(OrganizationsTable)
+            .filter(
+                OrganizationsTable.org_id == org_id
+            )
+            .first()
+        )
+        result["org_name"] = org_query_result.org_name if org_query_result else None
         return result
 
     def _get_subscribed_service_ids(self, user_id):
@@ -548,6 +561,7 @@ class ServiceView:
             result = self.session01.query(ServiceTable).filter(
                 ServiceTable.service_name.like("%" + indexs.search + "%"),
                 ServiceTable.status == "RUNNING",
+                ServiceTable.service_type == indexs.service_type
             )
 
             if current_role == "admin":
@@ -559,9 +573,10 @@ class ServiceView:
             elif current_role in ("org_admin", "user", "service_provider"):
                 user_id = request.res_data["user_id"]
                 # org_id = request.res_data["org_info"]["org_id"]
-                org_name = request.res_data["org_info"]["org_name"]
+                # org_name = request.res_data["org_info"]["org_name"]
                 visibility = indexs.visibility.upper()
                 status = indexs.status
+
 
                 # 第一步：根据visibility筛选用户可见的服务
 
@@ -583,7 +598,7 @@ class ServiceView:
                 file_count = result.count()
                 services = result.offset((page - 1) * page_size).limit(page_size).all()
                 ser_list = [
-                    self._build_service_dict(ser, org_name, ser_ids) for ser in services
+                    self._build_service_dict(ser, ser_ids) for ser in services
                 ]
             else:
                 return result_json(RE_FAILED, "用户权限不足")
@@ -749,6 +764,7 @@ class ServiceView:
             indexs = request.indexs
             service_name = indexs.search
             _status = indexs.status
+            service_type = indexs.service_type
             user_id = request.res_data.user_id
             # 获取当前用户订阅的服务列表
             query = self.session01.query(t_user_service_view).filter(
@@ -756,6 +772,7 @@ class ServiceView:
                 t_user_service_view.columns["service_name"].like(
                     "%" + service_name + "%"
                 ),
+                t_user_service_view.columns["service_type"] == service_type
             )
 
             if _status == "MAINTENANCE" or _status == "STOPPED":
@@ -1586,7 +1603,6 @@ class ServiceView:
     # 获取标签名称
     def get_service_tag_name(self, tag_ids=[]):
         try:
-            # print(tag_ids)
             tag_name = (
                 self.session01.query(ServiceTagTable)
                 .filter(ServiceTagTable.id.in_(tag_ids))
@@ -1596,13 +1612,7 @@ class ServiceView:
             return tag_name
         except Exception as e:
             self.session01.rollback()
-            LogSprint.error(
-                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
-                __file__,
-                traceback.extract_stack()[-1].lineno,
-                str(e),
-                exc_info=True,
-            )
+            generate_logs(f"获取标签名字出错", "get_service_tag_name", "error")
             return []
 
     # 提交审核（草稿状态才需要）

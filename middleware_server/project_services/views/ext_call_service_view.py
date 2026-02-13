@@ -10,7 +10,7 @@ import json
 import ast
 from sqlalchemy import or_
 from project_services.services.apikey_service import _generate_pv_api_key
-from project_services.models.service import UserServiceTable
+from project_services.models.service import UserServiceTable, ServiceTable, McpToolsTable
 from project_services.utils.public_tools import (
     RE_FAILED,
     result_json,
@@ -185,11 +185,11 @@ class ExtCallServiceView(ServiceView):
     #             mcp_ids.append(item1.service_id)
     #             user_ser[item1.service_id] = [item1.pv_status]
     #
-    #         result = self.session01.query(McpServiceTable).filter(
-    #             or_(McpServiceTable.org_id.in_(org_ids),
-    #                 McpServiceTable.visibility == "PUBLIC"),
+    #         result = self.session01.query(ServiceTable).filter(
+    #             or_(ServiceTable.org_id.in_(org_ids),
+    #                 ServiceTable.visibility == "PUBLIC"),
     #             service_type.like("%" + service_type + "%"),
-    #             McpServiceTable.service_name.like("%" + service_name + "%"))
+    #             ServiceTable.service_name.like("%" + service_name + "%"))
     #         file_count = result.count()
     #         result = result.offset((page - 1) * page_size).limit(page_size).all()
     #         _list = []
@@ -209,7 +209,7 @@ class ExtCallServiceView(ServiceView):
     #                     "service_id": item2.service_id,
     #                     "service_name": item2.service_name,
     #                     "service_tag": ast.literal_eval(item2.service_tag),  # 服务标签
-    #                     "ser_tag_name": self.get_tag_name(ast.literal_eval(item2.service_tag)),
+    #                     "ser_tag_name": self.get_service_tag_name(ast.literal_eval(item2.service_tag)),
     #                     "logo_img": item2.logo_img,
     #                     "service_desc": item2.description,
     #                     # "service_url": item2.service_url,
@@ -230,7 +230,7 @@ class ExtCallServiceView(ServiceView):
     #                     "service_id": item2.service_id,
     #                     "service_name": item2.service_name,
     #                     "service_tag": ast.literal_eval(item2.service_tag),  # 服务标签
-    #                     "ser_tag_name": self.get_tag_name(ast.literal_eval(item2.service_tag)),
+    #                     "ser_tag_name": self.get_service_tag_name(ast.literal_eval(item2.service_tag)),
     #                     "logo_img": item2.logo_img,
     #                     "service_desc": item2.description,
     #                     "service_url": item2.service_url,
@@ -287,13 +287,13 @@ class ExtCallServiceView(ServiceView):
                 mcp_ids.append(item1.service_id)
                 user_ser[item1.service_id] = item1.pv_status
 
-            result = self.session01.query(McpServiceTable).filter(
+            result = self.session01.query(ServiceTable).filter(
                 or_(
-                    McpServiceTable.org_id.in_(org_ids),
-                    McpServiceTable.visibility == "PUBLIC",
+                    ServiceTable.org_id.in_(org_ids),
+                    ServiceTable.visibility == "PUBLIC",
                 ),
-                McpServiceTable.service_type.like("%" + service_type + "%"),
-                McpServiceTable.service_name.like("%" + service_name + "%"),
+                ServiceTable.service_type.like("%" + service_type + "%"),
+                ServiceTable.service_name.like("%" + service_name + "%"),
             )
             file_count = result.count()
             result = result.offset((page - 1) * page_size).limit(page_size).all()
@@ -317,15 +317,14 @@ class ExtCallServiceView(ServiceView):
                         continue
                     if pv_status == 0 and user_ser[item2.service_id] == 1:
                         continue
+                    service_tag_value = self._parse_service_tag(item2.service_tag)
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": ast.literal_eval(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_tag_name(
-                                ast.literal_eval(item2.service_tag)
+                            "service_tag": service_tag_value,  # 服务标签
+                            "ser_tag_name": self.get_service_tag_name(
+                                service_tag_value
                             ),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
@@ -347,15 +346,14 @@ class ExtCallServiceView(ServiceView):
                         status = "NOT_SUBSCRIBE"
                     else:
                         status = "MAINTENANCE"
+                    service_tag_value = self._parse_service_tag(item2.service_tag)
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": ast.literal_eval(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_tag_name(
-                                ast.literal_eval(item2.service_tag)
+                            "service_tag": service_tag_value,  # 服务标签
+                            "ser_tag_name": self.get_service_tag_name(
+                                service_tag_value
                             ),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
@@ -391,7 +389,8 @@ class ExtCallServiceView(ServiceView):
 
     def get_org_id(self, user_ids=[]):
         try:
-            from project_services.users_module.models import UsersTable
+            # from project_services.users_module.models import UsersTable
+            from project_services.models.user import UsersTable
 
             result = (
                 self.session01.query(UsersTable.org_id)
@@ -437,10 +436,10 @@ class ExtCallServiceView(ServiceView):
             for item1 in _info:
                 mcp_ids.append(item1.service_id)
                 user_ser[item1.service_id] = item1.pv_status
-            result = self.session01.query(McpServiceTable).filter(
-                McpServiceTable.service_id.in_(mcp_ids),
-                McpServiceTable.service_type.like("%" + service_type + "%"),
-                McpServiceTable.service_name.like("%" + service_name + "%"),
+            result = self.session01.query(ServiceTable).filter(
+                ServiceTable.service_id.in_(mcp_ids),
+                ServiceTable.service_type.like("%" + service_type + "%"),
+                ServiceTable.service_name.like("%" + service_name + "%"),
             )
             file_count = result.count()
             result = result.offset((page - 1) * page_size).limit(page_size).all()
