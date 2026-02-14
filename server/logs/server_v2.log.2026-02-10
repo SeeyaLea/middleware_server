@@ -1,0 +1,80 @@
+2026-02-10 16:40:23,113 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/config.py modified; restarting server
+2026-02-10 16:58:10,211 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 16:58:26,297 - os_log.py[line:74] - ERROR: [1;31m "Connection closed by server." [0m
+2026-02-10 16:58:38,813 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 27168.30ms
+2026-02-10 17:08:57,276 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:08:58,789 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:09:00,393 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:09:25,562 - os_log.py[line:74] - ERROR: [1;31m "Connection closed by server." [0m
+2026-02-10 17:09:25,567 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 18814.58ms
+2026-02-10 17:09:41,406 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:09:43,048 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:10:57,089 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:11:02,663 - os_log.py[line:74] - ERROR: [1;31m "Instance <UsersTable at 0x7fc369921180> is not bound to a Session; attribute refresh operation cannot proceed (Background on this error at: https://sqlalche.me/e/20/bhk3)" [0m
+2026-02-10 17:11:02,664 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 22.86ms
+2026-02-10 17:12:48,097 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/infra/db/session.py modified; restarting server
+2026-02-10 17:12:48,692 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:12:55,699 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/infra/db/session.py modified; restarting server
+2026-02-10 17:12:56,250 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:13:06,258 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/infra/db/session.py modified; restarting server
+2026-02-10 17:13:06,810 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:13:37,822 - os_log.py[line:74] - ERROR: [1;31m "所属组织已停用，无法登录" [0m
+2026-02-10 17:13:37,824 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 33.31ms
+2026-02-10 17:16:23,316 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/domain/user_org/policies.py modified; restarting server
+2026-02-10 17:16:23,864 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:17:35,871 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:17:36,458 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:17:56,965 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:17:57,477 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:18:24,485 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:18:25,015 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:18:43,233 - os_log.py[line:74] - ERROR: [1;31m "密码错误" [0m
+2026-02-10 17:18:43,234 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 32.54ms
+2026-02-10 17:21:13,023 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:21:13,671 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:21:16,353 - os_log.py[line:74] - ERROR: [1;31m "密码错误" [0m
+2026-02-10 17:21:16,354 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 30.04ms
+2026-02-10 17:23:38,676 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:23:39,305 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:23:54,812 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:23:55,341 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:25:12,348 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:25:12,888 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:25:15,850 - os_log.py[line:74] - ERROR: [1;31m "Object of type LoginResponse is not JSON serializable" [0m
+2026-02-10 17:25:15,852 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 30.39ms
+2026-02-10 17:27:05,395 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:27:05,940 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:27:17,961 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:27:18,469 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:27:41,977 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:27:42,565 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:27:47,572 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:27:48,173 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:28:48,680 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/dto/user_org_dto.py modified; restarting server
+2026-02-10 17:28:49,217 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:29:17,725 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:29:18,300 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:29:43,807 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/dto/user_org_dto.py modified; restarting server
+2026-02-10 17:29:44,311 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:29:49,245 - os_log.py[line:74] - ERROR: [1;31m "There is no current event loop in thread 'ThreadPoolExecutor-0_0'." [0m
+2026-02-10 17:29:49,246 - web.py[line:1945] - ERROR: Uncaught exception POST /mid/User/Login (::1)
+HTTPServerRequest(protocol='http', host='localhost:14301', method='POST', uri='/mid/User/Login', version='HTTP/1.1', remote_ip='::1')
+Traceback (most recent call last):
+  File "/root/miniconda3/envs/mcp_env/lib/python3.10/site-packages/tornado/web.py", line 1861, in _execute
+    self.finish()
+  File "/root/miniconda3/envs/mcp_env/lib/python3.10/site-packages/tornado/web.py", line 1299, in finish
+    self.request.connection.finish()
+  File "/root/miniconda3/envs/mcp_env/lib/python3.10/site-packages/tornado/http1connection.py", line 513, in finish
+    raise httputil.HTTPOutputError(
+tornado.httputil.HTTPOutputError: Tried to write 285 bytes less than Content-Length
+2026-02-10 17:29:49,249 - web.py[line:1338] - ERROR: Cannot send error response after headers written
+2026-02-10 17:29:49,249 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 35.86ms
+2026-02-10 17:30:36,817 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:30:37,413 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:30:46,420 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:30:46,925 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:32:04,931 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/handlers/user_handler.py modified; restarting server
+2026-02-10 17:32:05,463 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
+2026-02-10 17:32:07,302 - web.py[line:2418] - INFO: 200 POST /mid/User/Login (::1) 25.27ms
+2026-02-10 17:36:44,471 - autoreload.py[line:197] - INFO: /home/workenv/omni_middleware/server/app/facade/user_org_facade.py modified; restarting server
+2026-02-10 17:36:45,136 - selector_events.py[line:54] - DEBUG: Using selector: EpollSelector
