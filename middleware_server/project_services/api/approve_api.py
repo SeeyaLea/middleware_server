@@ -10,7 +10,7 @@ from project_services.services.user_service import check_permission
 from project_services.services.os_logs import generate_logs
 
 
-class GetOrgConfig(web.RequestHandler):
+class OrgConfig(web.RequestHandler):
     interval = 1
     executor = ThreadPoolExecutor(10)
 
@@ -26,8 +26,9 @@ class GetOrgConfig(web.RequestHandler):
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
         try:
-            data = json.loads(self.request.body)  # 获得请求参数
+            data = json.loads(self.request.body) if self.request.body else {}
             generate_logs(data, api_name="GetOrgConfig")
+            data["org_id"] = self.get_argument("org_id", "")
             result_json = ApproveViews().get_org_config(data)
             self.write(result_json)
         except Exception as e:
@@ -37,19 +38,8 @@ class GetOrgConfig(web.RequestHandler):
             )
             self.write(result_json)
 
-
-class UdpateOrgConfig(web.RequestHandler):
-    interval = 1
-    executor = ThreadPoolExecutor(10)
-
-    def prepare(self):
-        permission = check_permission(self.request)
-        if not permission[0]:
-            self.write(json.dumps({"status": 209, "message": permission[1]}))
-            self.finish()
-
     @run_on_executor
-    def post(self):
+    def put(self):
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")

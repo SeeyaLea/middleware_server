@@ -12,8 +12,7 @@ from project_services.api.apikey_api import (
     ApiCallLogCallback,
 )
 from project_services.api.approve_api import (
-    GetOrgConfig,
-    UdpateOrgConfig,
+    OrgConfig,
     ApproveList,
     UpdateApprove,
 )
@@ -54,6 +53,7 @@ from project_services.api.user_api import (
     ModifyPassword,
     BatchAddUser,
     CreateHideUser,
+    DeleteHideUser,
     IsExitAuthorizationCode,
 )
 from project_services.api.service_api import (
@@ -67,18 +67,18 @@ from project_services.api.service_api import (
     PingServiceTest,
     ServiceMarketList,
     SubscribeService,
-    UnSubscribeService,
     GetMcpToolsList,
-    AddServiceTags,
+    ServiceTags,
     GetServiceTagsList,
     MaintenanceService,
     ApprovalService,
-    DeleteServiceTags,
+    TagGroup,
     GetPublicServiceList,
     PvUnsubscribeMcp,
     PvSubscribeMcp,
     PvStartOrStopMcp,
     PvUserGetMcpList,
+    SubscriptionTools,
 )
 from project_services.api.unpuzzle_api import (
     DeployUnPuzzleModel,

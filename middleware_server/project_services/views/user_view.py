@@ -1384,7 +1384,7 @@ class Users(object):
             # 关闭数据库会话
             self.session01.close()
 
-    def create_hide_user(self, body):
+    def create_hide_user(self,body):
         """
         创建隐藏用户
 
@@ -1398,43 +1398,47 @@ class Users(object):
             sign = verify_request_secret(body)
             if sign == False:
                 return result_json(RE_EXCEPT, "请求不合法")
-            user_id = generate_ulid()
-            user_email = body["user_email"]
-            password = body["password"]
-            user_name = body["user_name"]
-            org = (
-                self.session01.query(OrganizationsTable)
-                .filter(OrganizationsTable.org_name == "PV-org")
-                .first()
-            )
-            self.session01.add(
-                UsersTable(
-                    user_id=user_id,
-                    user_name=user_name,
-                    user_email=user_email,
-                    password=password,
-                    status="hide",
-                    create_date=make_now_datetime(),
-                    org_id=org.org_id if org else "01kd4cedzx2sjmt42c4jsc1jet11",
-                )
-            )
+            user_email = body['user_email']
+            password = body['password']
+            user_name = body['user_name']
+            user_id = body.get('user_id','')
+            if not user_id:
+                user_id = generate_ulid()
+            org = self.session01.query(OrganizationsTable).filter(OrganizationsTable.org_name=='PV-org').first()
+            self.session01.add(UsersTable(
+                user_id=user_id,
+                user_name=user_name,
+                user_email=user_email,
+                password=password,
+                status="hide",
+                org_id=org.org_id if org else "01kd4cedzx2sjmt42c4jsc1jet11",
+            ))
             self.session01.commit()
-            api_key = _generate_pv_api_key(user_id, "")
-            return result_json(
-                RE_SUCCESS,
-                "创建隐藏用户成功",
-                {"hide_user_id": user_id, "api_key": api_key},
-            )
+            api_key = _generate_pv_api_key(user_id,"")
+            return result_json(RE_SUCCESS, "创建隐藏用户成功", {"hide_user_id": user_id,"api_key":api_key})
         except Exception as e:
-            print(e)
-            LogSprint.error(
-                "\033[1;31m An error occurred in %s at line %d: %s\033[0m",
-                __file__,
-                traceback.extract_stack()[-1].lineno,
-                str(e),
-                exc_info=True,
-            )
-            return result_json(RE_EXCEPT, "创建隐藏用户失败", {})
+            LogSprint.error("\033[1;31m An error occurred in %s at line %d: %s\033[0m", __file__,
+                            traceback.extract_stack()[-1].lineno, str(e), exc_info=True)
+            return result_json(RE_EXCEPT, "创建隐藏用户失败",{})
+        finally:
+            self.session01.close()
+
+    def delete_hide_user(self,body):
+        """
+        删除隐藏用户
+        """
+        try:
+            sign = verify_request_secret(body)
+            if sign == False:
+                return result_json(RE_EXCEPT, "请求不合法")
+            user_id = body['user_id']
+            self.session01.query(UsersTable).filter(UsersTable.user_id==user_id, UsersTable.status=="hide").delete()
+            self.session01.commit()
+            return result_json(RE_SUCCESS, "删除隐藏用户成功",{"user_id":user_id})
+        except Exception as e:
+            LogSprint.error("\033[1;31m An error occurred in %s at line %d: %s\033[0m", __file__,
+                            traceback.extract_stack()[-1].lineno, str(e), exc_info=True)
+            return result_json(RE_EXCEPT, "删除隐藏用户失败",{})
         finally:
             self.session01.close()
 

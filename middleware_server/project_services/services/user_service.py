@@ -39,6 +39,10 @@ from project_services.config import (
     EMAIL_PORT,
     ALLOW_MULTIPLE_LOGIN,
     AUTH_URL,
+    USER_JWT_SECRET,
+    USER_JWT_ALGORITHM,
+    SERVICE_JWT_SECRET,
+    SERVICE_JWT_ALGORITHM,
 )
 import datetime
 from project_services.database.pg_connection import (
@@ -63,7 +67,7 @@ from project_services.models.user import (
     OrganizationsTable,
     UserRoleTable,
 )
-from project_services.utils.token_white import NOT_REFRESH_TOKEN
+from project_services.utils.token_white import NOT_REFRESH_TOKEN, SERVICE_ACCESS_MAP
 from sqlalchemy import (
     MetaData,
     Table,
@@ -272,93 +276,198 @@ def get_token(body):
         "timestamp": time_str,
         "jwt_id": user_uuid,
     }
-    str = jwt.encode(dic, "9kC6x7icTxxG8nWE", algorithm="HS256")
+    str = jwt.encode(dic, USER_JWT_SECRET, algorithm=USER_JWT_ALGORITHM)
     return str
 
 
 def check_permission(res_body):
     """
-    权限检测
+    权限检测统一入口，根据 X-Auth-Type header 分发到不同认证流程。
+
+    - 有 X-Auth-Type header：走服务间认证（JWT + 服务/API白名单 + DB用户验证）
+    - 无 X-Auth-Type header：走前端用户认证（JWT + Redis + DB用户验证）
 
     Args:
-        res_body: 请求体
+        res_body: Tornado HTTPServerRequest 请求对象
 
     Returns:
-        list: 权限检查结果，[0, "error message"]表示失败，其他表示成功
+        list: [True, data] 表示成功，[False, message] 表示失败
+    """
+    auth_type = res_body.headers.get("X-Auth-Type", "")
+    if auth_type:
+        return _check_service_permission(res_body, auth_type)
+    else:
+        return _check_user_permission(res_body)
+
+
+def _enrich_user_info(session, user_id):
+    """
+    根据 user_id 查 DB 获取用户/组织/角色信息（前端认证和服务间认证共享）
+
+    Args:
+        session: 数据库会话
+        user_id: 用户ID
+
+    Returns:
+        list: [True, user_info] 表示成功，[False, message] 表示失败
+    """
+    temp_info = (
+        session.query(UsersTable)
+        .filter(UsersTable.user_id == str(user_id), UsersTable.status != "deleted")
+        .first()
+    )
+    if temp_info is None:
+        return [False, "当前用户不存在"]
+    elif temp_info.status == "disable":
+        return [False, "当前用户不可用，请联系管理员"]
+
+    user_info = {}
+    user_info["user_name"] = temp_info.user_name
+    user_info["user_id"] = temp_info.user_id
+    user_info["user_email"] = temp_info.user_email
+
+    org = (
+        session.query(OrganizationsTable)
+        .filter(OrganizationsTable.org_id == temp_info.org_id)
+        .first()
+    )
+    if org:
+        user_info["org_id"] = org.org_id
+        user_info["org_name"] = org.org_name
+        user_info["org_info"] = {"org_id": org.org_id, "org_name": org.org_name}
+    else:
+        user_info["org_id"] = ""
+        user_info["org_name"] = ""
+        user_info["org_info"] = {"org_id": "", "org_name": ""}
+
+    roles = (
+        session.query(UserRoleTable)
+        .filter(UserRoleTable.user_id == temp_info.user_id)
+        .all()
+    )
+    user_info["role_info"] = [
+        {
+            "id": role.id,
+            "role_name": role.role_name,
+            "role_identity": role.role_identity,
+        }
+        for role in roles
+    ]
+
+    return [True, user_info]
+
+
+def _parse_request_body(res_body):
+    """解析请求体，返回 data 字典"""
+    if res_body.body:
+        content_type = res_body.headers.get("Content-Type", "").lower()
+        if "multipart/form-data" in content_type:
+            return {}
+        else:
+            return json.loads(res_body.body)
+    return {}
+
+
+def _check_service_permission(res_body, auth_type):
+    """
+    服务间认证：服务身份校验 + API权限校验 + JWT解析(不走Redis) + DB用户验证
+
+    Args:
+        res_body: Tornado HTTPServerRequest 请求对象
+        auth_type: X-Auth-Type header 的值（服务标识）
+
+    Returns:
+        list: [True, data] 表示成功，[False, message] 表示失败
     """
     session01 = DBSession()
     try:
-        refresh_token = 1
         req_url = res_body.uri
-        api_name = req_url.split("/")[-1]
-        # 判断是否需要刷新token
-        if req_url in NOT_REFRESH_TOKEN:
-            refresh_token = 0
-        # 获取token并解析
-        token = res_body.headers["token"]
-        token_auth_res = token_auth(token, refresh_token)
-        # 获取data，没有data赋空值
-        if res_body.body:
-            # 判断content-type
-            content_type = res_body.headers.get("Content-Type", "").lower()
-            if "multipart/form-data" in content_type:
-                data = {}
-            else:
-                data = json.loads(res_body.body)
+        url_parts = req_url.split("?")[0].rstrip("/").split("/")
+        # 若最后一段是路径参数（纯数字或 UUID），取倒数第二段作为 api_name
+        last = url_parts[-1]
+        api_name = url_parts[-2] if last.replace("-", "").isalnum() and not last.isalpha() else last
+
+        # 1. 校验服务身份
+        if auth_type not in SERVICE_ACCESS_MAP:
+            return [False, "未授权的服务: {}".format(auth_type)]
+
+        # 2. 校验 API 访问权限
+        allowed_apis = SERVICE_ACCESS_MAP[auth_type]
+        if api_name not in allowed_apis:
+            return [False, "服务 {} 无权访问 {}".format(auth_type, api_name)]
+
+        # 3. 获取 token 并用服务间密钥解码（依赖 exp 过期校验，不走 Redis）
+        token = res_body.headers.get("token", "")
+        if not token:
+            return [False, "缺少token"]
+        token_de = token_decrypt(
+            token,
+            secret=SERVICE_JWT_SECRET,
+            algorithms=[SERVICE_JWT_ALGORITHM],
+        )
+        if token_de[0] != 1:
+            return [False, token_de[1]]
+
+        token_dict = token_de[1]
+        user_id = token_dict.get("user_id", "")
+        hide_user_id = token_dict.get("hide_user_id", "")
+
+
+        if not user_id and not hide_user_id:
+            return [False, "token中缺少user_id和hide_user_id"]
+
+        # 4. 查 DB 验证 user 有效性
+        if user_id:
+            enrich_res = _enrich_user_info(session01, user_id)
+            if not enrich_res[0]:
+                return enrich_res
+            user_info = enrich_res[1]
         else:
-            data = {}
-        user_info = {}
-        if token_auth_res[0] == 1:
-            user_info = token_auth_res[1]
-            # 判断当前token里的用户信息是否有效
-            # temp_info = (
-            #     session01.query(UsersTable)
-            #     .filter(UsersTable.user_id == str(user_info["user_id"]))
-            #     .first()
-            # )
-            temp_info = session01.query(UsersTable).filter(UsersTable.user_id == str(user_info["user_id"]),UsersTable.status!="deleted").first()
-            if temp_info is None:
-                return [False, "当前用户不存在"]
-            elif temp_info.status != "enable":
-                return [False, "当前用户不可用，请联系管理员"]
-            else:
-                pass
-            user_info["user_name"] = temp_info.user_name
-            user_info["user_id"] = temp_info.user_id
-            user_info["user_email"] = temp_info.user_email
-            org = (
-                session01.query(OrganizationsTable)
-                .filter(OrganizationsTable.org_id == temp_info.org_id)
+            user_info = {
+                "user_id": "",
+                "user_name": "",
+                "user_email": "",
+                "org_id": "",
+                "org_name": "",
+                "org_info": {"org_id": "", "org_name": ""},
+                "role_info": [],
+            }
+
+        # 5. 查 DB 验证 hide_user 有效性（如 PuzzleVision 代理请求）
+        if hide_user_id:
+            hide_user = (
+                session01.query(UsersTable)
+                .filter(
+                    UsersTable.user_id == str(hide_user_id),
+                    UsersTable.status == "hide",
+                )
                 .first()
             )
-            if org:
-                user_info["org_id"] = org.org_id
-                user_info["org_name"] = org.org_name
-                user_info["org_info"] = {"org_id": org.org_id, "org_name": org.org_name}
+            if hide_user:
+                hide_org = (
+                    session01.query(OrganizationsTable)
+                    .filter(OrganizationsTable.org_id == hide_user.org_id)
+                    .first()
+                )
+                user_info["hide_user_id"] = hide_user.user_id
+                user_info["hide_user_name"] = hide_user.user_name or ""
+                user_info["hide_user_email"] = hide_user.user_email or ""
+                user_info["hide_org_info"] = (
+                    {"org_id": hide_org.org_id, "org_name": hide_org.org_name}
+                    if hide_org
+                    else {"org_id": "", "org_name": ""}
+                )
             else:
-                user_info["org_id"] = ""
-                user_info["org_name"] = ""
-                user_info["org_info"] = {"org_id": "", "org_name": ""}
-            roles = (
-                session01.query(UserRoleTable)
-                .filter(UserRoleTable.user_id == temp_info.user_id)
-                .all()
-            )
-            user_info["role_info"] = [
-                {
-                    "id": role.id,
-                    "role_name": role.role_name,
-                    "role_identity": role.role_identity,
-                }
-                for role in roles
-            ]
+                if not user_id:
+                    return [False, "hide_user_id对应的隐身用户不存在"]
+                user_info["hide_user_id"] = ""
 
-        user_info["request_uri"] = res_body.uri
+        # 6. 组装 res_data 并注入 res_body.body
+        data = _parse_request_body(res_body)
+        user_info["request_uri"] = req_url
         user_info["api_name"] = api_name
         data["res_data"] = user_info
         res_body.body = json.dumps(data)
-        if token_auth_res[0] == 0:
-            return [False, token_auth_res[1]]
         return [True, data]
     except Exception as e:
         LogSprint.error(
@@ -368,7 +477,87 @@ def check_permission(res_body):
             str(e),
             exc_info=True,
         )
-        return [0, e.__str__()]
+        return [False, str(e)]
+    finally:
+        session01.close()
+
+
+def _check_user_permission(res_body):
+    """
+    前端用户认证：JWT + Redis会话验证 + DB用户验证（原有逻辑）
+
+    Args:
+        res_body: Tornado HTTPServerRequest 请求对象
+
+    Returns:
+        list: [True, data] 表示成功，[False, message] 表示失败
+    """
+    session01 = DBSession()
+    try:
+        refresh_token = 1
+        req_url = res_body.uri
+        api_name = req_url.split("/")[-1]
+        if req_url in NOT_REFRESH_TOKEN:
+            refresh_token = 0
+        token = res_body.headers["token"]
+        token_auth_res = token_auth(token, refresh_token)
+
+        if token_auth_res[0] == 0:
+            return [False, token_auth_res[1]]
+
+        user_info = token_auth_res[1]
+
+        # 查 DB 验证用户有效性
+        enrich_res = _enrich_user_info(session01, user_info["user_id"])
+        if not enrich_res[0]:
+            return enrich_res
+
+        enriched = enrich_res[1]
+
+        # 处理隐身用户
+        hide_user_id = user_info.get("hide_user_id", "")
+        if hide_user_id:
+            hide_user = (
+                session01.query(UsersTable)
+                .filter(
+                    UsersTable.user_id == str(hide_user_id),
+                    UsersTable.status == "hide",
+                )
+                .first()
+            )
+            if hide_user:
+                hide_org = (
+                    session01.query(OrganizationsTable)
+                    .filter(OrganizationsTable.org_id == hide_user.org_id)
+                    .first()
+                )
+                enriched["hide_user_id"] = hide_user.user_id
+                enriched["hide_user_name"] = hide_user.user_name or ""
+                enriched["hide_user_email"] = hide_user.user_email or ""
+                enriched["hide_org_info"] = (
+                    {"org_id": hide_org.org_id, "org_name": hide_org.org_name}
+                    if hide_org
+                    else {"org_id": "", "org_name": ""}
+                )
+            else:
+                enriched["hide_user_id"] = ""
+
+        # 组装 res_data 并注入 res_body.body
+        data = _parse_request_body(res_body)
+        enriched["request_uri"] = req_url
+        enriched["api_name"] = api_name
+        data["res_data"] = enriched
+        res_body.body = json.dumps(data)
+        return [True, data]
+    except Exception as e:
+        LogSprint.error(
+            "\033[1;31m An error occurred in %s at line %d: %s\033[0m",
+            __file__,
+            traceback.extract_stack()[-1].lineno,
+            str(e),
+            exc_info=True,
+        )
+        return [False, str(e)]
     finally:
         session01.close()
 
@@ -417,23 +606,31 @@ def token_auth(token, change_token=1):
         return [0, "认证异常"]
 
 
-def token_decrypt(token):
+def token_decrypt(token, secret=None, algorithms=None):
     """
     token解析（jwt token获取信息）
 
     Args:
         token: 要解析的token
+        secret: JWT密钥，默认使用 USER_JWT_SECRET
+        algorithms: JWT算法列表，默认使用 [USER_JWT_ALGORITHM]
 
     Returns:
         list: 解析结果，[1, result]表示成功，[0, message]表示失败
     """
+    if secret is None:
+        secret = USER_JWT_SECRET
+    if algorithms is None:
+        algorithms = [USER_JWT_ALGORITHM]
     try:
-        # 前置校验：token 必须是非空字符串且包含 3 段（header.payload.signature）
         if not token or not isinstance(token, str) or token.count(".") != 2:
             LogSprint.warning("收到无效token格式: %s", repr(token)[:50])
             return [0, "token错误，请重新登录"]
-        result = jwt.decode(token, "9kC6x7icTxxG8nWE", algorithms=["HS256"])
+        result = jwt.decode(token, secret, algorithms=algorithms)
         return [1, result]
+    except jwt.ExpiredSignatureError:
+        LogSprint.warning("token已过期")
+        return [0, "token已过期，请重新获取"]
     except Exception as e:
         LogSprint.error(
             "\033[1;31m An error occurred in %s at line %d: %s\033[0m",

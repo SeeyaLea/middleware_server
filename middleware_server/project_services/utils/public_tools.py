@@ -11,7 +11,7 @@ import requests
 from datetime import datetime, timedelta
 import base64
 
-from project_services.config import API_SECRET
+from project_services.config import API_SECRET, USER_JWT_SECRET, USER_JWT_ALGORITHM
 from project_services.database.redis_connection import redis_connection_method
 from project_services.services.os_logs import LogSprint
 
@@ -181,7 +181,7 @@ def get_token(body):
         "user_name": body["user_name"],
         "jwt_id": body["sms_id"],
     }
-    token = jwt.encode(dic, "9kC6x7icTxxG8nWE", algorithm="HS256")
+    token = jwt.encode(dic, USER_JWT_SECRET, algorithm=USER_JWT_ALGORITHM)
     return token
 
 

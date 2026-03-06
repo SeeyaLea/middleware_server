@@ -140,6 +140,56 @@ def add_approved_record(user_id, org_id, req_type, params):
         session01.close()
 
 
+def process_service_register_approval(
+    user_id, org_id, service_info, post_commit_actions
+):
+    """
+    处理服务注册审批流程。
+
+    根据组织配置决定自动审核或提交人工审核，更新 service_info 状态，
+    并将消息发送动作追加到 post_commit_actions（由调用方在 commit 后执行）。
+
+    Args:
+        user_id: 提交注册的用户ID
+        org_id: 组织ID
+        service_info: ServiceTable ORM 实例（需已 flush，有 service_id）
+        post_commit_actions: list，函数会往里追加需要 commit 后执行的 callable
+    """
+    from datetime import datetime
+    from project_services.services.msg_service import send_approve_msg, send_request_msg
+    from project_services.services.mcp_ping import get_mcp_tools
+
+    approve_body = {
+        "service_id": service_info.service_id,
+        "service_name": service_info.service_name,
+        "service_url": service_info.service_url,
+        "description": service_info.description,
+        "visibility": service_info.visibility,
+        "change_log": service_info.change_log,
+        "version": service_info.version,
+    }
+
+    if get_org_auto_config("service_register_auto", org_id):
+        add_approved_record(user_id, org_id, "service_approve", approve_body)
+        service_info.status = "RUNNING"
+        service_info.approve_by = "auto"
+        service_info.approve_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        post_commit_actions.append(
+            lambda: send_approve_msg(user_id, "service_approve", "APPROVED")
+        )
+        if service_info.service_type == "mcp":
+            sid = service_info.service_id
+            post_commit_actions.append(
+                lambda sid=sid: get_mcp_tools({"service_id": sid})
+            )
+    else:
+        add_approve(user_id, org_id, "service_approve", approve_body)
+        service_info.status = "PENDING"
+        post_commit_actions.append(
+            lambda: send_request_msg("service_approve", org_id)
+        )
+
+
 # service_register_auto: 服务注册自动审批
 # service_subscribe_auto: 订阅服务自动审批
 # org_register_auto: 组织注册自动审批

@@ -33,7 +33,9 @@ class AddServiceRequest(BaseModel):
     service_name: str
     description: str
     version: str
-    service_type: Literal["mcp", "unpuzzle_mcp", "vlm", "llm"] | None = None
+    service_type: Literal["mcp", "llm"] | None = None
+    service_subtype: Literal["cls", "seg", "reg", "general", "vlm", "llm"] | None = None
+    is_internal: bool = False
     service_url: Optional[str] = None
     logo_img: Optional[str] = None
     visibility: Literal["PUBLIC", "SELF", "ORG"] | None = None
@@ -44,28 +46,7 @@ class AddServiceRequest(BaseModel):
         Literal["DRAFT", "PENDING", "RUNNING", "MAINTENANCE", "REJECTED", "STOPPED"]
         | None
     ) = None
-    service_tag: List[Any] = Field(default_factory=list)
-    mcp_service_type: Optional[str] = None
-    onnx_path: Optional[str] = None
-    model_config_path: Optional[str] = None
-    data_type: Optional[str] = None
-    task_type: Optional[str] = None
-
-    @model_validator(mode="after")
-    def validate_service_type(self):
-        """验证服务类型"""
-        if self.service_type == "mcp" and not self.mcp_service_type:
-            raise ValueError("MCP服务类型不能为空")
-        if self.service_type == "unpuzzle_mcp":
-            if not self.onnx_path:
-                raise ValueError("UnPuzzle MCP的ONNX路径不能为空")
-            if not self.model_config_path:
-                raise ValueError("UnPuzzle MCP的模型配置路径不能为空")
-            if not self.data_type:
-                raise ValueError("UnPuzzle MCP的数据类型不能为空")
-            if not self.task_type:
-                raise ValueError("UnPuzzle MCP的任务类型不能为空")
-        return self
+    service_tag: List[int] = Field(default_factory=list, description="domain_tag_id 列表")
 
     def model_dump(self, **kwargs):
         """模型序列化"""
@@ -73,6 +54,7 @@ class AddServiceRequest(BaseModel):
         data["org_id"] = self.res_data.org_id
         data["provider_id"] = self.res_data.user_id
         data.pop("res_data")
+        data.pop("service_tag", None)
         return data
 
 
@@ -96,7 +78,7 @@ class UpdateServiceRequest(BaseModel):
     version: str
     credential_type: Optional[str] = ""
     secret_encrypted: Optional[str] = ""
-    service_tag: List[Any] = Field(default_factory=list)
+    service_tag: List[int] = Field(default_factory=list, description="domain_tag_id 列表")
 
 
 class GetServiceDetailRequest(BaseModel):
@@ -113,15 +95,21 @@ class ServiceMarketListIndexs(BaseModel):
     role: Literal["admin", "org_admin", "user", "service_provider"] = Field(
         ..., description="当前角色"
     )
-    status: Optional[Literal["all", "not_subscribed"]] = Field(
+    subs_status: Optional[Literal["all", "not_subscribed"]] = Field(
         default="all", description="订阅状态筛选，all(全部)、not_subscribed(未订阅)"
     )
-    visibility: Optional[Literal["self", "org", "all"]] = Field(
+    visibility: Optional[Literal["all", "public", "org",]] = Field(
         default="all",
-        description="可见性筛选，self(仅自己)、org(本组织)、all(全部可见)",
+        description="public(公共)、org(本组织)、all(全部)",
     )
-    service_type: Literal["mcp", "unpuzzle_mcp", "vlm", "llm"] = Field(
+    service_type: Literal["all", "mcp", "llm"] = Field(
         ..., description="服务类型"
+    )
+    service_subtype: Optional[str] = Field(
+        default="all", description="服务子类型筛选，如 cls/seg/reg/general/vlm/llm，all 表示全部"
+    )
+    deploy_type: Literal["all", "public", "local"] = Field(
+        ..., description="服务部署方式，全部/公网/本地"
     )
 
     model_config = ConfigDict(extra="allow")
@@ -157,7 +145,7 @@ class GetServiceListIndexs(BaseModel):
 
     role: str
     search: str = ""
-    service_type: Literal["mcp", "unpuzzle_mcp", "vlm", "llm"] = Field(
+    service_type: Literal["mcp", "llm"] = Field(
         ..., description="服务类型"
     )
     visibility: Union[List[str], str] = Field(default_factory=list)
@@ -187,7 +175,15 @@ class MySubscribeListIndexs(BaseModel):
     """我的订阅列表查询条件模型"""
 
     search: str = ""
-    status: str = ""
+    status: Literal["all", "pending", "approved", "rejected", "stopped"] = Field(
+        default="all", description="订阅状态筛选"
+    )
+    service_type: Literal["all", "mcp", "llm"] = Field(
+        default="all", description="服务类型"
+    )
+    service_subtype: Optional[str] = Field(
+        default="all", description="服务子类型筛选，如 cls/seg/reg/general/vlm/llm，all 表示全部"
+    )
 
     model_config = ConfigDict(extra="allow")
 
@@ -197,6 +193,7 @@ class MySubscribeListRequest(BaseModel):
 
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=10, ge=1)
+    get_tools: bool = Field(default=False, description="是否返回服务的工具列表")
     indexs: MySubscribeListIndexs
     res_data: ResDataUser
 
@@ -239,10 +236,12 @@ class PingServiceRequest(BaseModel):
     """Ping服务请求参数模型"""
 
     service_id: Optional[int] = None
-    service_name: str
-    secret_encrypted: str = ""
-    credential_type: str = ""
-    service_url: str
+    # service_name: str
+    # secret_encrypted: str = ""
+    # credential_type: str = ""
+    # service_url: str
+    service_type: str
+    model_name: Optional[str] = None  # LLM服务专用：模型名称
 
 
 class GetToolListRequest(BaseModel):
@@ -254,13 +253,16 @@ class GetToolListRequest(BaseModel):
 class AddServiceTagRequest(BaseModel):
     """添加服务标签请求参数模型"""
 
-    tag_name: str
+    group_id: int
+    tag_key: str
+    tag_value: str
     res_data: ResDataUser
 
 
 class GetServiceTagListRequest(BaseModel):
     """获取服务标签列表请求参数模型"""
 
+    tag_group_id: Optional[int] = None
     res_data: ResDataUser
 
 
@@ -268,6 +270,28 @@ class DeleteServiceTagRequest(BaseModel):
     """删除服务标签请求参数模型"""
 
     tag_id: int
+    res_data: ResDataUser
+
+
+class AddTagGroupRequest(BaseModel):
+    """添加标签分组请求参数模型"""
+
+    group_key: str
+    group_name: str
+    display_order: int = 0
+    res_data: ResDataUser
+
+
+class DeleteTagGroupRequest(BaseModel):
+    """删除标签分组请求参数模型"""
+
+    group_id: int
+    res_data: ResDataUser
+
+
+class GetTagGroupRequest(BaseModel):
+    """查询标签分组请求参数模型"""
+
     res_data: ResDataUser
 
 
@@ -356,3 +380,11 @@ class SubscribeServiceListRequest(BaseModel):
     user_id: str = ""
     hide_user_id: str = ""
     indexs: SubscribeServiceListIndexs
+
+
+class GetSubscriptionToolsRequest(BaseModel):
+    """获取用户订阅服务的工具列表请求参数模型"""
+
+    res_data: ResDataUser
+    organ: Optional[str] = None
+    data_type: Optional[str] = None

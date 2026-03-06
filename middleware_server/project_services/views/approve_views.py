@@ -69,7 +69,7 @@ class ApproveViews(object):
         try:
             org_id = body["res_data"]["org_info"]["org_id"]
             if not org_id:
-                org_id = "admin"
+                org_id = body["org_id"]
             org_config = (
                 self.session01.query(OrgConfigTable)
                 .filter(OrgConfigTable.org_id == org_id)
@@ -118,7 +118,7 @@ class ApproveViews(object):
             org_id = body["res_data"]["org_info"]["org_id"]
             config = body["config"]
             if not org_id:
-                org_id = "admin"
+                org_id = body["org_id"]
             org_config = (
                 self.session01.query(OrgConfigTable)
                 .filter(OrgConfigTable.org_id == org_id)

@@ -11,6 +11,7 @@ import json
 import os
 
 from project_services.models.service import ServiceTable
+from project_services.models.tag import DomainTag, ServiceDomainTagMapping, TagGroup
 from project_services.database.pg_connection import DBSession
 from project_services.utils.public_tools import (
     RE_FAILED,
@@ -25,6 +26,7 @@ from project_services.config import (
     UNPUZZLE_MCP_UNLOAD_MODEL_URL,
 )
 from project_services.services.unpuzzle_service import send_unpuzzle_register_request
+from project_services.services.approve_service import process_service_register_approval
 
 
 class UnPuzzleView(object):
@@ -61,7 +63,7 @@ class UnPuzzleView(object):
                 - server_tag (list): 服务标签
                 - logo_img (str): logo图片路径或标识
                 - server_version (str): 服务版本号
-                - onnx_path (str): ONNX模型路径
+                - model_weight_path (str): 模型权重路径
                 - data_type (str): 数据类型
                 - task_type (str): 任务类型
 
@@ -74,37 +76,30 @@ class UnPuzzleView(object):
             user_id = body["res_data"]["user_id"]
 
             # 获取请求参数
+            server_type = body.get("server_type", "")
             server_name = body.get("server_name", "")
             server_desc = body.get("server_desc", "")
             visibility = body.get("visibility", "PUBLIC")
             server_tag = body.get("server_tag", [])
             logo_img = body.get("logo_img", "")
             server_version = body.get("server_version", "1.0.0")
-            onnx_path = body.get("onnx_path", "")
+            model_weight_path = body.get("model_weight_path", "")
             model_config_path = body.get("model_config_path", None)
-            data_type = body.get("data_type", "")
-            task_type = body.get("task_type", "")
-            mcp_service_type = body.get("mcp_service_type", "")
+            data_type = body.get("data_type", "").upper()
+            task_type = body.get("task_type", "").lower()
 
-            # 根据 onnx_path 构建 model_config_path
+            # 根据 model_config_path 构建 model_config_path
             if not model_config_path:
-                if onnx_path:
-                    onnx_dir = os.path.dirname(onnx_path)
-                    parent_dir = os.path.dirname(onnx_dir)
+                if model_weight_path:
+                    model_weight_dir = os.path.dirname(model_weight_path)
+                    parent_dir = os.path.dirname(model_weight_dir)
                     model_config_path = os.path.join(parent_dir, "model_config.yaml")
-
-            # 根据 task_type 设置 service_type
-            task_type_mapping = {
-                "CLS": "分类模型",
-                "SEG": "分割模型",
-            }
-            mcp_service_type = task_type_mapping.get(task_type, None)
 
             # 参数校验
             if not server_name:
                 return result_json(RE_FAILED, "服务名称不能为空")
-            if not onnx_path:
-                return result_json(RE_FAILED, "ONNX模型路径不能为空")
+            if not model_weight_path:
+                return result_json(RE_FAILED, "模型权重路径不能为空")
 
             # 检查同组织内是否存在同名服务
             existing_service = (
@@ -124,24 +119,76 @@ class UnPuzzleView(object):
                 org_id=org_id,
                 provider_id=user_id,
                 service_name=server_name,
-                service_type="unpuzzle_mcp",
-                mcp_service_type=mcp_service_type,
+                service_type=server_type,
+                service_subtype=task_type,
+                is_internal=True,
                 description=server_desc,
-                service_tag=str(server_tag),
                 logo_img=logo_img,
                 visibility=visibility,
                 version=server_version,
-                status="DRAFT",  # 初始状态为 DRAFT
+                status="DRAFT",
                 create_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
                 update_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
             )
 
-            # 添加到 session 并 flush 获取 service_id，但暂不提交
             self.session01.add(service_info)
             self.session01.flush()
 
-            # 获取新创建的服务ID
             service_id = service_info.service_id
+
+            # 验证并绑定前端传入的服务标签
+            if server_tag:
+                existing_tags = (
+                    self.session01.query(DomainTag.id)
+                    .filter(DomainTag.id.in_(server_tag))
+                    .all()
+                )
+                existing_ids = {t.id for t in existing_tags}
+                invalid_ids = set(server_tag) - existing_ids
+                if invalid_ids:
+                    self.session01.rollback()
+                    return result_json(
+                        RE_FAILED, f"标签ID不存在: {list(invalid_ids)}"
+                    )
+                for tag_id in server_tag:
+                    self.session01.add(
+                        ServiceDomainTagMapping(
+                            service_id=service_id, domain_tag_id=tag_id
+                        )
+                    )
+
+            # 根据 data_type 自动绑定数据类型标签
+            if data_type:
+                data_type_group = (
+                    self.session01.query(TagGroup)
+                    .filter(TagGroup.group_key == "data_type")
+                    .first()
+                )
+                if data_type_group:
+                    data_type_tag = (
+                        self.session01.query(DomainTag)
+                        .filter(
+                            DomainTag.group_id == data_type_group.id,
+                            DomainTag.tag_value == data_type,
+                        )
+                        .first()
+                    )
+                    if data_type_tag:
+                        self.session01.add(
+                            ServiceDomainTagMapping(
+                                service_id=service_id,
+                                domain_tag_id=data_type_tag.id,
+                            )
+                        )
+                    else:
+                        LogSprint.warning(
+                            "data_type '%s' 在 data_type 标签分组中未找到对应标签，跳过自动绑定",
+                            data_type,
+                        )
+                else:
+                    LogSprint.warning(
+                        "tag_groups 中未找到 group_key='data_type' 的分组，跳过自动绑定"
+                    )
 
             # 向 MCP 部署服务端发送注册请求
             success, response_data = send_unpuzzle_register_request(
@@ -150,7 +197,8 @@ class UnPuzzleView(object):
                 task_type=task_type,
                 server_name=server_name,
                 server_desc=server_desc,
-                onnx_path=onnx_path,
+                server_type=server_type,
+                model_weight_path=model_weight_path,
                 model_config_path=model_config_path,
             )
 
@@ -225,8 +273,6 @@ class UnPuzzleView(object):
                 return result_json(RE_FAILED, f"未找到服务记录: {server_id}")
 
             if success:
-                # 部署成功，更新服务信息
-                service_info.status = "RUNNING"
                 service_info.model_status = "UNLOADED"
                 service_info.service_url = server_url
                 service_info.credential_type = credential_type
@@ -235,34 +281,48 @@ class UnPuzzleView(object):
                     datetime.now(), "%Y-%m-%d %H:%M:%S"
                 )
 
+                post_commit_actions = []
+                process_service_register_approval(
+                    service_info.provider_id,
+                    service_info.org_id,
+                    service_info,
+                    post_commit_actions,
+                )
+
                 self.session01.commit()
 
+                for action in post_commit_actions:
+                    try:
+                        action()
+                    except Exception as e:
+                        LogSprint.error("commit 后副作用执行失败: %s", str(e))
+
                 LogSprint.info(
-                    f"UnPuzzle 部署成功回调处理完成: server_id={server_id}, server_url={server_url}"
+                    f"UnPuzzle 部署成功回调处理完成: server_id={server_id}, status={service_info.status}"
                 )
                 return result_json(
                     RE_SUCCESS,
-                    "部署成功，服务已更新为运行状态",
+                    "部署成功，服务已进入审批流程",
                     {
                         "server_id": server_id,
-                        "status": "RUNNING",
+                        "status": service_info.status,
                         "model_status": "UNLOADED",
                     },
                 )
             else:
-                # 部署失败，记录失败信息，保持 DRAFT 状态
-                service_info.update_date = datetime.strftime(
-                    datetime.now(), "%Y-%m-%d %H:%M:%S"
-                )
+                # 部署失败，删除 service_info 记录
+                failed_server_id = server_id
+                failed_status = service_info.status
+                self.session01.delete(service_info)
                 self.session01.commit()
 
                 LogSprint.error(
-                    f"UnPuzzle 部署失败回调: server_id={server_id}, message={message}"
+                    f"UnPuzzle 部署失败回调: server_id={failed_server_id}, message={message}，已删除服务记录"
                 )
                 return result_json(
                     RE_FAILED,
                     f"部署失败: {message}",
-                    {"server_id": server_id, "status": service_info.status},
+                    {"server_id": failed_server_id, "status": failed_status},
                 )
 
         except Exception as e:
@@ -312,20 +372,16 @@ class UnPuzzleView(object):
                 )
                 return result_json(RE_FAILED, f"未找到服务记录: {service_id}")
 
-            # 检查是否为 UnPuzzle 模型
-            if not service_info.service_type == "unpuzzle_mcp":
-                return result_json(RE_FAILED, "该服务不是 UnPuzzle 模型")
+            if not service_info.is_internal:
+                return result_json(RE_FAILED, "该服务不是内部部署服务，不支持加载模型")
 
-            # 获取 service_url
             service_url = service_info.service_url
             if not service_url:
                 return result_json(RE_FAILED, "服务URL为空，请先完成模型部署")
 
-            # 检查模型状态
             if service_info.model_status == "LOADED":
                 return result_json(RE_FAILED, "模型已处于加载状态")
 
-            # 更新模型状态为加载中
             service_info.model_status = "LOADING"
             service_info.update_date = datetime.strftime(
                 datetime.now(), "%Y-%m-%d %H:%M:%S"
@@ -440,16 +496,13 @@ class UnPuzzleView(object):
                 )
                 return result_json(RE_FAILED, f"未找到服务记录: {service_id}")
 
-            # 检查是否为 UnPuzzle 模型
-            if not service_info.service_type == "unpuzzle_mcp":
-                return result_json(RE_FAILED, "该服务不是 UnPuzzle 模型")
+            if not service_info.is_internal:
+                return result_json(RE_FAILED, "该服务不是内部部署服务，不支持卸载模型")
 
-            # 获取 service_url
             service_url = service_info.service_url
             if not service_url:
                 return result_json(RE_FAILED, "服务URL为空，请先完成模型部署")
 
-            # 检查模型状态
             if service_info.model_status == "UNLOADED":
                 return result_json(RE_FAILED, "模型已处于卸载状态")
 
@@ -560,9 +613,8 @@ class UnPuzzleView(object):
             if not service:
                 return result_json(RE_FAILED, f"服务ID {service_id} 不存在")
 
-            # 验证是否是 UnPuzzle 模型服务
-            if service.service_type != "unpuzzle_mcp":
-                return result_json(RE_FAILED, "该服务不是 UnPuzzle 模型服务")
+            if not service.is_internal:
+                return result_json(RE_FAILED, "该服务不是内部部署服务，不支持更新模型状态")
 
             # 记录旧状态
             old_status = service.model_status

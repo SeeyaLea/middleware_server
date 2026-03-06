@@ -5,14 +5,13 @@ date:2025/11/19
     包括服务状态控制、标签管理、用户订阅管理及相关辅助操作。
 """
 
-import threading
 from datetime import datetime
 import traceback
 import json
-import ast
 import os
 import random
 import string
+from typing import Dict
 from pydantic import ValidationError
 import requests
 from sqlalchemy import or_, and_
@@ -22,6 +21,7 @@ from project_services.services.approve_service import (
     get_org_auto_config,
     add_approved_record,
     add_approve,
+    process_service_register_approval,
 )
 from project_services.services.mcp_ping import (
     ping_mcp_service,
@@ -32,7 +32,11 @@ from project_services.models.service import (
     ServiceTable,
     McpToolsTable,
     UserServiceTable,
-    ServiceTagTable,
+)
+from project_services.models.tag import (
+    ServiceDomainTagMapping,
+    DomainTag,
+    TagGroup
 )
 from project_services.models.user import OrganizationsTable
 from project_services.schema.user_service_view import t_user_service_view
@@ -78,15 +82,63 @@ class ServiceView:
             LogSprint.error("参数验证失败: %s", validation_error.errors())
             return None, validation_error.errors()
 
-    def _parse_service_tag(self, service_tag_str):
-        """解析 service_tag 字符串，确保返回列表而不是 set"""
+    def _get_service_tags(self, service_id):
+        """通过 ServiceDomainTagMapping + DomainTag 获取单个服务的标签"""
+        return self._get_service_tags_batch([service_id]).get(service_id, [])
+
+    def _get_service_tags_batch(self, service_ids):
+        """批量获取多个服务的标签，返回 {service_id: [{"tag_key": ..., "tag_value": ...}, ...]}"""
+        if not service_ids:
+            return {}
         try:
-            tag_value = ast.literal_eval(service_tag_str)
-            if isinstance(tag_value, set):
-                return list(tag_value)
-            return tag_value if isinstance(tag_value, list) else []
-        except (ValueError, SyntaxError):
-            return []
+            rows = (
+                self.session01.query(
+                    ServiceDomainTagMapping.service_id,
+                    DomainTag.tag_key,
+                    DomainTag.tag_value,
+                )
+                .join(DomainTag, ServiceDomainTagMapping.domain_tag_id == DomainTag.id)
+                .filter(ServiceDomainTagMapping.service_id.in_(service_ids))
+                .all()
+            )
+            result = {}
+            for sid, key, value in rows:
+                result.setdefault(sid, []).append({"tag_key": key, "tag_value": value})
+            return result
+        except Exception:
+            return {}
+
+    def _get_user_names_batch(self, user_ids):
+        """批量获取用户名，返回 {user_id: user_name}"""
+        if not user_ids:
+            return {}
+        try:
+            from project_services.models.user import UsersTable
+
+            unique_ids = [uid for uid in set(user_ids) if uid and uid != "auto"]
+            rows = (
+                self.session01.query(UsersTable.user_id, UsersTable.user_name)
+                .filter(
+                    UsersTable.user_id.in_(unique_ids),
+                    UsersTable.status != "deleted",
+                )
+                .all()
+            )
+            result = {r.user_id: r.user_name for r in rows}
+            result["auto"] = "自动审核"
+            return result
+        except Exception:
+            return {"auto": "自动审核"}
+
+    def _save_service_tags(self, service_id, domain_tag_ids):
+        """保存服务标签映射（先删后增）"""
+        self.session01.query(ServiceDomainTagMapping).filter(
+            ServiceDomainTagMapping.service_id == service_id,
+        ).delete()
+        for tag_id in domain_tag_ids:
+            self.session01.add(
+                ServiceDomainTagMapping(service_id=service_id, domain_tag_id=tag_id)
+            )
 
     def add_service(self, request: service_schema.AddServiceRequest):
         """添加服务"""
@@ -98,7 +150,7 @@ class ServiceView:
 
             # 非草稿状态需要验证服务可用性
             if request.status != "DRAFT":
-                if request.service_type in ("vlm", "llm"):
+                if request.service_type == "llm":
                     # VLM/LLM 服务：测试 OpenAI 兼容接口连通性
                     success, message, _ = test_openai_connectivity_sync(
                         request.service_url,
@@ -123,71 +175,14 @@ class ServiceView:
             self.session01.add(service_info)
             self.session01.flush()  # 获取service_id但不提交事务
 
-            if request.status == "DRAFT":
-                if request.service_type == "unpuzzle_mcp":
-                    # 发起部署请求
-                    deploy_request = {
-                        "service_id": service_info.service_id,
-                        "server_name": service_info.service_name,
-                        "server_desc": service_info.description,
-                        "data_type": service_info.data_type,
-                        "task_type": service_info.task_type,
-                        "onnx_path": service_info.onnx_path,
-                        "model_config_path": service_info.model_config_path,
-                    }
-                    success, response_data = send_unpuzzle_register_request(
-                        **deploy_request
-                    )
-                    if not success:
-                        # 部署失败，回滚数据库
-                        self.session01.rollback()
-                        return result_json(RE_FAILED, response_data)
-            else:
-                if request.service_type in ("mcp", "unpuzzle_mcp"):
-                    # 延迟到 commit 之后再启动线程，避免事务回滚时线程已在运行
-                    service_id = service_info.service_id
-                    post_commit_actions.append(
-                        lambda sid=service_id: threading.Thread(
-                            target=get_mcp_tools,
-                            args=({"service_id": sid},),
-                            daemon=True,
-                        ).start()
-                    )
+            # 保存服务标签映射
+            if request.service_tag:
+                self._save_service_tags(service_info.service_id, request.service_tag)
 
-                # 构建审核数据
-                approve_body = {
-                    "service_id": service_info.service_id,
-                    "service_name": service_info.service_name,
-                    "service_url": service_info.service_url,
-                    "description": service_info.description,
-                    "visibility": service_info.visibility,
-                    "change_log": service_info.change_log,
-                    "version": service_info.version,
-                }
-
-                # 判断是否自动审核
-                if get_org_auto_config("service_register_auto", org_id):
-                    # 自动审核通过
-                    add_approved_record(
-                        user_id, org_id, "service_approve", approve_body
-                    )
-                    service_info.status = "RUNNING"
-                    service_info.approve_by = "auto"
-                    service_info.approve_date = datetime.now().strftime(
-                        "%Y-%m-%d %H:%M:%S"
-                    )
-                    # 消息发送延迟到 commit 之后，确保数据已持久化
-                    post_commit_actions.append(
-                        lambda: send_approve_msg(user_id, "service_approve", "APPROVED")
-                    )
-                else:
-                    # 提交审核请求
-                    add_approve(user_id, org_id, "service_approve", approve_body)
-                    service_info.status = "PENDING"
-                    # 消息发送延迟到 commit 之后
-                    post_commit_actions.append(
-                        lambda: send_request_msg("service_approve", org_id)
-                    )
+            if request.status != "DRAFT":
+                process_service_register_approval(
+                    user_id, org_id, service_info, post_commit_actions
+                )
 
             # 提交事务
             self.session01.commit()
@@ -221,7 +216,12 @@ class ServiceView:
     # 删除服务
     def delete_service(self, body):
         """
-        删除一个服务
+        删除服务（级联删除）
+
+        删除服务时会级联删除：
+        1. 服务下的所有工具（McpToolsTable）
+        2. 用户的订阅记录（UserServiceTable）
+        3. UnPuzzle MCP服务需要先注销
 
         Args:
             body (dict): 包含删除信息的字典，必须包含以下字段：
@@ -235,7 +235,6 @@ class ServiceView:
         Returns:
             dict: 标准响应结果，包含操作是否成功的标志及提示信息
         """
-
         try:
             request, error = self._validate_body(
                 body, service_schema.DeleteServiceRequest
@@ -244,30 +243,36 @@ class ServiceView:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
             user_id = request.res_data.user_id
-            current_role = request.current_role  # 当前角色
-            result = self.session01.query(ServiceTable).filter(
-                ServiceTable.service_id == request.service_id,
+            current_role = request.current_role
+            service_id = request.service_id
+
+            # 查询要删除的服务，根据角色权限过滤
+            service_query = self.session01.query(ServiceTable).filter(
+                ServiceTable.service_id == service_id,
             )
+
             if current_role == "admin":
-                pass
+                pass  # 管理员可以删除任何服务
             elif current_role == "org_admin":
-                result = result.filter(ServiceTable.org_id == request.res_data.org_id)
+                service_query = service_query.filter(
+                    ServiceTable.org_id == request.res_data.org_id
+                )
             elif current_role == "service_provider":
-                result = result.filter(ServiceTable.provider_id == user_id)
+                service_query = service_query.filter(
+                    ServiceTable.provider_id == user_id
+                )
             else:
                 return result_json(RE_FAILED, "用户权限不足")
 
-            # 获取要删除的服务列表
-            services_to_delete = result.all()
+            services_to_delete = service_query.all()
 
             if not services_to_delete:
                 return result_json(RE_FAILED, "服务不存在或无权限删除")
 
-            # 遍历服务，对 unpuzzle_mcp 类型的服务发送注销请求
+            # 第一步：对 unpuzzle_mcp 类型的服务发送注销请求
             failed_services = []
             for service in services_to_delete:
-                if service.service_type == "unpuzzle_mcp":
-                    # 向 UnPuzzle MCP 服务端发送注销服务请求
+                if service.service_type == "mcp":
                     success, response_data = send_unpuzzle_unregister_request(
                         service.service_id
                     )
@@ -286,17 +291,60 @@ class ServiceView:
                             }
                         )
 
-            # 如果有注销失败的服务，返回错误，不删除任何记录
             if failed_services:
                 return result_json(
                     RE_FAILED, "UnPuzzle 服务注销失败，无法删除服务", failed_services
                 )
 
-            # 所有注销请求成功（或没有 unpuzzle_mcp 服务），删除数据库记录
-            result.delete()
+            # 第二步：级联删除关联数据
+            deleted_stats = {
+                "services": 0,
+                "tools": 0,
+                "subscriptions": 0
+            }
+
+            for service in services_to_delete:
+                # 删除服务下的所有工具
+                tools_deleted = self.session01.query(McpToolsTable).filter(
+                    McpToolsTable.service_id == service.service_id
+                ).delete(synchronize_session=False)
+                deleted_stats["tools"] += tools_deleted
+
+                # 删除用户的订阅记录
+                subscriptions_deleted = self.session01.query(UserServiceTable).filter(
+                    UserServiceTable.service_id == service.service_id
+                ).delete(synchronize_session=False)
+                deleted_stats["subscriptions"] += subscriptions_deleted
+
+                LogSprint.info(
+                    "服务 %s (ID: %s) 级联删除: %d 个工具, %d 条订阅记录",
+                    service.service_name,
+                    service.service_id,
+                    tools_deleted,
+                    subscriptions_deleted
+                )
+
+            # 第三步：删除服务本身
+            service_query.delete(synchronize_session=False)
+            deleted_stats["services"] = len(services_to_delete)
+
+            # 提交事务
             self.session01.commit()
-            return result_json(RE_SUCCESS, "删除服务成功")
+
+            LogSprint.info(
+                "删除服务成功，统计: %d 个服务, %d 个工具, %d 条订阅记录",
+                deleted_stats["services"],
+                deleted_stats["tools"],
+                deleted_stats["subscriptions"]
+            )
+
+            return result_json(
+                RE_SUCCESS,
+                "删除服务成功"
+            )
+
         except Exception as e:
+            self.session01.rollback()
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
                 __file__,
@@ -304,7 +352,7 @@ class ServiceView:
                 str(e),
                 exc_info=True,
             )
-            return result_json(RE_FAILED, "删除服务失败")
+            return result_json(RE_FAILED, f"删除服务失败: {str(e)}")
         finally:
             self.session01.close()
 
@@ -343,13 +391,12 @@ class ServiceView:
             )
             credential_type = request.credential_type
             secret_encrypted = request.secret_encrypted
-            service_tag = request.service_tag
             if result:
                 result.service_name = request.service_name
                 result.description = request.description
                 result.service_url = request.service_url
-                result.service_tag = str(service_tag)
                 result.logo_img = request.logo_img
+                self._save_service_tags(request.service_id, request.service_tag)
                 if credential_type and secret_encrypted:
                     result.credential_type = credential_type
                     result.secret_encrypted = secret_encrypted
@@ -360,16 +407,7 @@ class ServiceView:
                     datetime.now(), "%Y-%m-%d %H:%M:%S"
                 )
                 self.session01.commit()
-                # 更新工具列表
-                data = {"service_id": request.service_id}
-                # _thread.start_new_thread(get_mcp_tools, (data,))  # 获取工具
-                # 异步获取MCP工具
-                thread = threading.Thread(
-                    target=get_mcp_tools,
-                    args=(data,),
-                    daemon=True,
-                )
-                thread.start()
+                get_mcp_tools({"service_id": request.service_id})
                 return result_json(RE_SUCCESS, "更新服务成功")
             return result_json(RE_FAILED, "组织内不存在该MCP服务")
         except Exception as e:
@@ -435,11 +473,13 @@ class ServiceView:
 
                 # 获取组织名称
                 org_name = self._get_org_name(result.org_id)
+                _detail_tags = self._get_service_tags(result.service_id)
                 ser_dict = {
                     "service_id": result.service_id,
                     "logo_img": result.logo_img,
                     "service_name": result.service_name,
                     "service_type": result.service_type,
+                    "service_subtype": result.service_subtype,
                     "subscribed_num": result.subscribed_num,  # 下载次数,订阅次数
                     "version": result.version,
                     "tools_num": tools_num,
@@ -448,11 +488,7 @@ class ServiceView:
                     ),
                     "description": result.description,
                     "service_url": result.service_url,
-                    "mcp_service_type": result.mcp_service_type,
-                    "ser_tag_name": self.get_service_tag_name(
-                        self._parse_service_tag(result.service_tag)
-                    ),
-                    "service_tag": self._parse_service_tag(result.service_tag),
+                    "service_tag": self.get_service_tag_name(_detail_tags),
                     "visibility": result.visibility,
                     "status": status,
                     "org_name": org_name,
@@ -476,25 +512,36 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    def _build_service_dict(self, ser, subscribed_ids=None):
+    def _build_service_dict(self, ser, subscribe_map=None):
         """构建服务字典"""
-        service_tag = self._parse_service_tag(ser.service_tag)
-        status = ser.status
-        if subscribed_ids and ser.service_id in subscribed_ids:
-            status = "APPROVED"
+        if subscribe_map and ser.service_id in subscribe_map:
+            sub_entries = subscribe_map[ser.service_id]
+            # 优先取 user 的订阅状态展示，无 user 则取 hide_user
+            user_entry = next((e for e in sub_entries if e["subs_from"] == "user"), None)
+            primary = user_entry or sub_entries[0]
+            sub_status = primary["status"].lower()
+            subs_from = [e["subs_from"] for e in sub_entries]
+        else:
+            sub_status = "not_subscribed"
+            subs_from = []
+
+        # 获取服务标签
+        service_tags = self._get_service_tags(ser.service_id)
         try:
-            ser_tag_name = self.get_service_tag_name(service_tag)
+            ser_tag_name = self.get_service_tag_name(service_tags)
         except:
             ser_tag_name = []
         result = {
             "service_id": ser.service_id,
             "logo_img": ser.logo_img,
             "service_name": ser.service_name,
-            "status": status,
-            "description": ser.description,
-            "service_tag": service_tag,
-            "ser_tag_name": ser_tag_name,
-            "service_url": ser.service_url,
+            "service_type": ser.service_type,
+            "service_subtype": ser.service_subtype,
+            "service_desc": ser.description,
+            "service_tag": ser_tag_name,
+            "version": ser.version,
+            "sub_status": sub_status,
+            "subs_from": subs_from,
             "subscribed_num": ser.subscribed_num,
             "create_date": datetime.strftime(ser.create_date, "%Y-%m-%d %H:%M:%S"),
         }
@@ -510,17 +557,52 @@ class ServiceView:
         result["org_name"] = org_query_result.org_name if org_query_result else None
         return result
 
-    def _get_subscribed_service_ids(self, user_id):
-        """获取用户已订阅的服务ID列表"""
-        sub_list = (
-            self.session01.query(UserServiceTable)
-            .filter(
-                UserServiceTable.user_id == user_id,
-                UserServiceTable.subscribe_status == "APPROVED",
+    def _get_user_subscribe_map(self, user_id=None, hide_user_id=None):
+        """
+        获取用户的服务订阅状态映射
+        返回 {service_id: [{"status": subscribe_status, "subs_from": "user" | "hide_user"}, ...]}
+        同一 service_id 若 user 和 hide_user 均有订阅，两条记录均保留
+        """
+        if hide_user_id == user_id:
+            user_id = None
+
+        subscribe_map = {}
+        LogSprint.info(f"_get_user_subscribe_map\nuser_id: {user_id}\nhide_user_id:{hide_user_id}")
+
+        if hide_user_id:
+            hide_sub_list = (
+                self.session01.query(UserServiceTable)
+                .filter(
+                    UserServiceTable.user_id == hide_user_id,
+                    UserServiceTable.subscribe_status != "CANCELLED",
+                )
+                .all()
             )
-            .all()
-        )
-        return [ser.service_id for ser in sub_list]
+
+            for ser in hide_sub_list:
+                LogSprint.info(f"hide user subcs: {ser.service_id}")
+                subscribe_map.setdefault(ser.service_id, []).append({
+                    "status": ser.subscribe_status,
+                    "subs_from": "hide_user",
+                })
+
+        if user_id:
+            user_sub_list = (
+                self.session01.query(UserServiceTable)
+                .filter(
+                    UserServiceTable.user_id == user_id,
+                    UserServiceTable.subscribe_status != "CANCELLED",
+                )
+                .all()
+            )
+            for ser in user_sub_list:
+                LogSprint.info(f"user subcs: {ser.service_id}")
+                subscribe_map.setdefault(ser.service_id, []).append({
+                    "status": ser.subscribe_status,
+                    "subs_from": "user",
+                })
+
+        return subscribe_map
 
     def service_market_list(self, body: dict):  # 服务市场列表
         """
@@ -529,19 +611,17 @@ class ServiceView:
         基础查询 (名称模糊匹配 + RUNNING状态)
                 │
                 ▼
-        根据 visibility 筛选
-        ┌──────┼──────┐
-        ▼      ▼      ▼
-        self    org    all
-        (自己)  (组织) (全部可见)
-        └──────┼──────┘
+        按 service_type 筛选 (mcp / llm / all)
+                │
                 ▼
-        根据 status 筛选
-        ┌──────┴──────┐
-        ▼             ▼
-        all      not_subscribed
-        (全部)      (排除已订阅)
-        └──────┬──────┘
+        按 deploy_type 筛选 (public / local / all，对应 is_internal)
+                │
+                ▼
+        按 visibility 筛选 (public / org / all)
+                │
+                ▼
+        按订阅状态筛选 (all / not_subscribed)
+                │
                 ▼
             分页返回结果
         """
@@ -561,44 +641,54 @@ class ServiceView:
             result = self.session01.query(ServiceTable).filter(
                 ServiceTable.service_name.like("%" + indexs.search + "%"),
                 ServiceTable.status == "RUNNING",
-                ServiceTable.service_type == indexs.service_type
             )
 
+            # 按服务类型筛选
+            if indexs.service_type != "all":
+                result = result.filter(
+                    ServiceTable.service_type == indexs.service_type
+                )
+
+            # 按部署方式筛选：public → 非内部(is_internal=False)，local → 内部(is_internal=True)
+            if indexs.deploy_type == "public":
+                result = result.filter(
+                    or_(ServiceTable.is_internal == False, ServiceTable.is_internal.is_(None))
+                )
+            elif indexs.deploy_type == "local":
+                result = result.filter(ServiceTable.is_internal == True)
+
+            # 按服务子类型筛选
+            if indexs.service_subtype and indexs.service_subtype != "all":
+                result = result.filter(
+                    ServiceTable.service_subtype == indexs.service_subtype
+                )
+
             if current_role == "admin":
-                # admin角色：只能看公开服务
                 result = result.filter(ServiceTable.visibility == "PUBLIC")
                 file_count = result.count()
                 services = result.offset((page - 1) * page_size).limit(page_size).all()
                 ser_list = [self._build_service_dict(ser) for ser in services]
             elif current_role in ("org_admin", "user", "service_provider"):
                 user_id = request.res_data["user_id"]
-                # org_id = request.res_data["org_info"]["org_id"]
-                # org_name = request.res_data["org_info"]["org_name"]
+                hide_user_id = request.res_data.get("hide_user_id", "")
                 visibility = indexs.visibility.upper()
-                status = indexs.status
+                subs_status = indexs.subs_status
 
-
-                # 第一步：根据visibility筛选用户可见的服务
-
-                if visibility == "SELF":
-                    # 仅自己创建的服务
+                # 按可见范围筛选
+                if visibility != "ALL":
                     result = result.filter(ServiceTable.visibility == visibility)
-                elif visibility == "ORG":
-                    # 本组织的服务
-                    result = result.filter(ServiceTable.visibility == visibility)
-                else:
-                    # all: 不筛选
-                    pass
 
-                # 第二步：根据status筛选全部服务或未订阅服务
-                ser_ids = self._get_subscribed_service_ids(user_id)
-                if status == "not_subscribed":
-                    result = result.filter(~ServiceTable.service_id.in_(ser_ids))
+                # 按订阅状态筛选
+                subscribe_map = self._get_user_subscribe_map(user_id, hide_user_id)
+                if subs_status == "not_subscribed":
+                    result = result.filter(
+                        ~ServiceTable.service_id.in_(subscribe_map.keys())
+                    )
 
                 file_count = result.count()
                 services = result.offset((page - 1) * page_size).limit(page_size).all()
                 ser_list = [
-                    self._build_service_dict(ser, ser_ids) for ser in services
+                    self._build_service_dict(ser, subscribe_map) for ser in services
                 ]
             else:
                 return result_json(RE_FAILED, "用户权限不足")
@@ -626,7 +716,6 @@ class ServiceView:
     def get_service_list(self, body):
         """
         获取服务列表
-
         Args:
             body (dict): 包含查询条件的字典，包含以下字段：
                 - page (int, optional): 页码，默认为1
@@ -656,8 +745,7 @@ class ServiceView:
 
             result = self.session01.query(ServiceTable).filter(
                 ServiceTable.service_type == service_type,
-                ServiceTable.service_name.like("%" + service_name + "%"),
-                ServiceTable.status != "DELETED",
+                ServiceTable.service_name.like("%" + service_name + "%")
             )
             if visibility and visibility != "all":
                 result = result.filter(ServiceTable.visibility.in_(visibility))
@@ -676,6 +764,11 @@ class ServiceView:
             else:
                 return result_json(RE_FAILED, "用户权限不足")
             result = result.offset((page - 1) * page_size).limit(page_size).all()
+            tags_map = self._get_service_tags_batch([s.service_id for s in result])
+            user_ids = []
+            for s in result:
+                user_ids.extend([s.provider_id, s.approve_by])
+            names_map = self._get_user_names_batch(user_ids)
             ser_list = []
             for ser in result:
                 if (
@@ -690,29 +783,25 @@ class ServiceView:
                         if ser.approve_date
                         else ""
                     )
-                # 解析 service_tag，确保是列表而不是 set
-                service_tag_value = self._parse_service_tag(ser.service_tag)
+                service_tags = tags_map.get(ser.service_id, [])
 
                 ser_list.append(
                     {
                         "service_id": ser.service_id,
                         "service_name": ser.service_name,
                         "service_type": ser.service_type,
+                        "deploy_type": "LOCAL" if ser.is_internal else "PUBLIC",
                         "description": ser.description,
-                        "service_url": ser.service_url,
-                        "service_tag": service_tag_value,  # 服务标签
-                        "ser_tag_name": self.get_service_tag_name(service_tag_value),
-                        "logo_img": ser.logo_img,
-                        "visibility": ser.visibility,  # 服务可见性 PUBLIC(公开), SELF(个人), ORG(组织)
+                        # "service_url": ser.service_url,
+                        # "service_tag": service_tags,
+                        # "ser_tag_name": self.get_service_tag_name(service_tags),
+                        # "logo_img": ser.logo_img,
+                        "visibility": ser.visibility,
                         "status": ser.status,
                         "model_status": ser.model_status,
                         "version": ser.version,
-                        "provider_name": self.get_user_name(
-                            ser.provider_id
-                        ),  # 需要单独处理
-                        "approve_by": self.get_user_name(
-                            ser.approve_by
-                        ),  # 需要单独处理# 审核人
+                        "provider_name": names_map.get(ser.provider_id, "--"),
+                        "approve_by": names_map.get(ser.approve_by, "--"),
                         "create_date": datetime.strftime(
                             ser.create_date, "%Y-%m-%d %H:%M:%S"
                         ),
@@ -745,12 +834,15 @@ class ServiceView:
             body (dict): 包含查询条件的字典，包含以下字段：
                 - page (int, optional): 页码，默认为1
                 - page_size (int, optional): 每页条数，默认为10
+                - get_tools (bool, optional): 是否返回服务的工具列表，默认为False
                 - indexs: 包含查询参数的字典
                     - search (str, optional): 服务名称搜索关键词
-                    - status (str, optional): 订阅状态筛选条件，可选值为"SUBSCRIBED"、"MAINTENANCE"、"STOPPED"、"all"
+                    - status (str, optional): 订阅状态筛选，可选值为 "all"、"pending"、"approved"、"rejected"、"stopped"
+                    - service_type (str, optional): 服务类型筛选，可选值为 "all"、"mcp"、"llm"
+                    - service_subtype (str, optional): 服务子类型筛选，如 cls/seg/reg/general/vlm/llm，"all" 表示全部
 
         Returns:
-            dict: 包含订阅服务列表、总条数、页码等信息的分页响应结果
+            dict: 包含订阅服务列表、总条数、页码等信息的分页响应结果；当 get_tools 为 True 时，每条记录额外包含 tool_list 字段
         """
         try:
             request, error = self._validate_body(
@@ -761,28 +853,44 @@ class ServiceView:
 
             page = request.page
             page_size = request.page_size
+            get_tools = request.get_tools
             indexs = request.indexs
             service_name = indexs.search
             _status = indexs.status
             service_type = indexs.service_type
+            service_subtype = indexs.service_subtype
             user_id = request.res_data.user_id
-            # 获取当前用户订阅的服务列表
+
             query = self.session01.query(t_user_service_view).filter(
                 t_user_service_view.columns["user_id"] == user_id,
                 t_user_service_view.columns["service_name"].like(
                     "%" + service_name + "%"
                 ),
-                t_user_service_view.columns["service_type"] == service_type
+                t_user_service_view.columns["subscribe_status"] != "CANCELLED",
             )
 
-            if _status == "MAINTENANCE" or _status == "STOPPED":
-                query = query.filter(t_user_service_view.columns["status"] == _status)
-            elif _status == "all":
-                pass
-            else:
+            if service_type and service_type != "all":
                 query = query.filter(
-                    t_user_service_view.columns["subscribe_status"] == _status
+                    t_user_service_view.columns["service_type"] == service_type
                 )
+
+            if service_subtype and service_subtype != "all":
+                query = query.filter(
+                    t_user_service_view.columns["service_subtype"] == service_subtype
+                )
+
+            status_map = {
+                "pending": ("subscribe_status", "PENDING"),
+                "approved": ("subscribe_status", "APPROVED"),
+                "rejected": ("subscribe_status", "REJECTED"),
+                "stopped": ("status", "STOPPED"),
+            }
+            if _status != "all" and _status in status_map:
+                col_name, col_val = status_map[_status]
+                query = query.filter(
+                    t_user_service_view.columns[col_name] == col_val
+                )
+
             file_count = query.count()
             subscribe_list = (
                 query.order_by(t_user_service_view.c.subscribed_num.desc())
@@ -790,35 +898,54 @@ class ServiceView:
                 .limit(page_size)
                 .all()
             )
+            tags_map = self._get_service_tags_batch(
+                [ser.service_id for ser in subscribe_list]
+            )
+
+            tool_map = {}
+            if get_tools:
+                service_ids = [ser.service_id for ser in subscribe_list]
+                if service_ids:
+                    tools = (
+                        self.session01.query(McpToolsTable)
+                        .filter(McpToolsTable.service_id.in_(service_ids))
+                        .all()
+                    )
+                    for item in tools:
+                        tool_map.setdefault(item.service_id, []).append(
+                            {
+                                "tool_id": item.tool_id,
+                                "tool_name": item.tool_name,
+                                "tool_desc": item.tool_desc,
+                                "input_schema": json.loads(item.input_schema) if item.input_schema else {},
+                                "output_schema": json.loads(item.output_schema) if item.output_schema else {},
+                            }
+                        )
+
             ser_list = []
             for ser in subscribe_list:
-                if _status == "MAINTENANCE" or _status == "STOPPED" or _status == "":
+                if _status == "stopped":
                     status = ser.status
                 else:
                     status = ser.subscribe_status
-
-                ser_list.append(
-                    {
-                        "service_id": ser.service_id,
-                        "service_name": ser.service_name,
-                        "description": ser.description,
-                        "service_url": ser.service_url,
-                        "service_tag": self._parse_service_tag(
-                            ser.service_tag
-                        ),  # 获取标签名称
-                        "ser_tag_name": self.get_service_tag_name(
-                            self._parse_service_tag(ser.service_tag)
-                        ),
-                        "org_name": ser.org_name,
-                        "subscribed_num": ser.subscribed_num,
-                        "logo_img": ser.logo_img,
-                        "status": status,
-                        "version": ser.version,
-                        "subscribe_date": datetime.strftime(
-                            ser.subscribe_date, "%Y-%m-%d %H:%M:%S"
-                        ),
-                    }
-                )
+                _ser_tags = tags_map.get(ser.service_id, [])
+                item = {
+                    "service_id": ser.service_id,
+                    "service_name": ser.service_name,
+                    "description": ser.description,
+                    "service_tag": self.get_service_tag_name(_ser_tags),
+                    "org_name": ser.org_name,
+                    "subscribed_num": ser.subscribed_num,
+                    "logo_img": ser.logo_img,
+                    "status": status,
+                    "version": ser.version,
+                    "subscribe_date": datetime.strftime(
+                        ser.subscribe_date, "%Y-%m-%d %H:%M:%S"
+                    ),
+                }
+                if get_tools:
+                    item["tool_list"] = tool_map.get(ser.service_id, [])
+                ser_list.append(item)
             data = {
                 "page": page,
                 "page_size": page_size,
@@ -881,7 +1008,11 @@ class ServiceView:
                     .limit(page_size)
                     .all()
                 )
+                tags_map = self._get_service_tags_batch(
+                    [s.service_id for s in result]
+                )
                 for ser in result:
+                    _ser_tags = tags_map.get(ser.service_id, [])
                     ser_list.append(
                         {
                             "service_id": ser.service_id,
@@ -889,12 +1020,8 @@ class ServiceView:
                             "service_name": ser.service_name,
                             "status": ser.status,
                             "description": ser.description,
-                            "service_tag": self._parse_service_tag(
-                                ser.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(ser.service_tag)
-                            ),
+                            "service_tag": _ser_tags,
+                            "ser_tag_name": self.get_service_tag_name(_ser_tags),
                             "service_url": ser.service_url,
                             "subscribed_num": ser.subscribed_num,
                             "create_date": datetime.strftime(
@@ -962,12 +1089,15 @@ class ServiceView:
                 else:
                     return result_json(RE_FAILED, "用户权限不足")
                 result = result.offset((page - 1) * page_size).limit(page_size).all()
+                tags_map = self._get_service_tags_batch(
+                    [s.service_id for s in result]
+                )
                 for ser in result:
                     if ser.service_id in ser_ids:
                         status = "APPROVED"
                     else:
                         status = ser.status
-                    # print(" dddd",ser.service_tag)
+                    service_tags = tags_map.get(ser.service_id, [])
                     ser_list.append(
                         {
                             "service_id": ser.service_id,
@@ -976,12 +1106,8 @@ class ServiceView:
                             "status": status,
                             "org_name": org_name,
                             "description": ser.description,
-                            "service_tag": self._parse_service_tag(
-                                ser.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(ser.service_tag)
-                            ),
+                            "service_tag": service_tags,
+                            "ser_tag_name": self.get_service_tag_name(service_tags),
                             "service_url": ser.service_url,
                             "subscribed_num": ser.subscribed_num,
                             "create_date": datetime.strftime(
@@ -1137,17 +1263,19 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    def ping_service_test(self, body):  # 测试服务连通性
+    def ping_service_test(self, body):
         """
-        测试指定MCP服务的连通性，根据服务ID或服务名称和其他参数进行测试
+        测试指定服务的连通性，支持MCP和LLM服务类型
 
         Args:
-            body (dict): 包含服务ID、服务名称、加密后的密钥、认证类型和服务URL的字典，包含以下字段：
+            body (dict): 包含服务参数的字典，包含以下字段：
                 - service_id (str, optional): 服务ID
                 - service_name (str): 服务名称
                 - secret_encrypted (str, optional): 加密后的密钥，默认为空字符串
                 - credential_type (str, optional): 认证类型，默认为空字符串
                 - service_url (str): 服务URL
+                - service_type (str, optional): 服务类型，"MCP"或"LLM"，默认为"MCP"
+                - model_name (str, optional): LLM服务专用，模型名称
 
         Returns:
             dict: 包含测试结果的响应结果
@@ -1160,36 +1288,58 @@ class ServiceView:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
             service_id = request.service_id
-            service_name = request.service_name
-            secret_encrypted = request.secret_encrypted
-            credential_type = request.credential_type
-            service_url = request.service_url
-            if not secret_encrypted and service_id:
-                result = (
-                    self.session01.query(ServiceTable)
-                    .filter(ServiceTable.service_id == service_id)
-                    .first()
-                )
-                secret_encrypted = result.secret_encrypted
-                credential_type = result.credential_type
-                # print(secret_encrypted)
-                # 判断 重新添加工具
-            result = ping_mcp_service(
-                {
-                    "service_id": service_id,
-                    "secret_encrypted": secret_encrypted,
-                    "service_url": service_url,
-                    "credential_type": credential_type,
-                }
+            # secret_encrypted = request.secret_encrypted
+            # credential_type = request.credential_type
+            # service_url = request.service_url
+            service_type = request.service_type
+            # model_name = request.model_name
+            ser = (
+                self.session01.query(ServiceTable)
+                .filter(ServiceTable.service_id == service_id)
+                .first()
             )
-            # print(result)
-            if not result:
-                return result_json(RE_FAILED, "测试失败：服务不能正常访问")
-            else:
-                LogSprint.info(
-                    "\033[1;32m %s \033[0m", service_name + "_连通性测试成功！"
+            if not ser:
+                return result_json(RE_FAILED, f"无服务ID: {service_id}")
+
+            service_url = ser.service_url
+            credential_type = ser.credential_type
+            secret_encrypted = ser.secret_encrypted
+            service_name = ser.service_name
+
+            # 根据服务类型选择测试方法
+            if service_type == "llm":
+                # 测试LLM服务连通性
+
+                success, message, _ = test_openai_connectivity_sync(
+                    url=service_url,
+                    openai_api_key=secret_encrypted,
+                    model_name=service_name
                 )
-                return result_json(RE_SUCCESS, "测试成功：服务可正常访问")
+
+                if success:
+                    LogSprint.info(
+                        "\033[1;32m %s \033[0m", service_name + "_连通性测试成功！"
+                    )
+                    return result_json(RE_SUCCESS, f"测试成功：{message}")
+                else:
+                    return result_json(RE_FAILED, f"测试失败：{message}")
+
+            else:
+                # 测试MCP服务连通性（默认）
+                result = ping_mcp_ser(
+                    secret_encrypted=secret_encrypted,
+                    credential_type=credential_type,
+                    service_url=service_url
+                )
+
+                if not result:
+                    return result_json(RE_FAILED, "测试失败：服务不能正常访问")
+                else:
+                    LogSprint.info(
+                        "\033[1;32m %s \033[0m", service_name + "_连通性测试成功！"
+                    )
+                    return result_json(RE_SUCCESS, "测试成功：服务可正常访问")
+
         except Exception as e:
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
@@ -1198,7 +1348,7 @@ class ServiceView:
                 str(e),
                 exc_info=True,
             )
-            return result_json(RE_FAILED, "测试失败：服务不能访问")
+            return result_json(RE_FAILED, f"测试失败：{str(e)}")
         finally:
             self.session01.close()
 
@@ -1256,21 +1406,21 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    # 添加标签
-    def add_service_tag(self, body):  # 添加服务标签
+    def add_service_tag(self, body):
         """
-        添加MCP服务标签，根据标签名称和用户ID创建新的标签记录
+        添加领域标签
 
         Args:
-            body (dict): 包含标签名称和用户ID的字典，包含以下字段：
-                - tag_name (str): 标签名称
-                - res_data (dict): 包含用户ID的字典，包含以下字段：
+            body (dict): 请求参数
+                - group_id (int): 标签分组ID
+                - tag_key (str): 标签键
+                - tag_value (str): 标签值
+                - res_data (dict): 用户信息
                     - user_id (str): 用户ID
 
         Returns:
-            dict: 包含操作结果的响应结果
+            dict: 包含新标签ID的响应结果
         """
-
         try:
             request, error = self._validate_body(
                 body, service_schema.AddServiceTagRequest
@@ -1278,27 +1428,29 @@ class ServiceView:
             if error:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
-            tag_name = request.tag_name
             user_id = request.res_data.user_id
-            # 不能重复添加
-            if (
-                self.session01.query(ServiceTagTable)
+            exists = (
+                self.session01.query(DomainTag)
                 .filter(
-                    ServiceTagTable.tag_name == tag_name,
-                    ServiceTagTable.create_by == user_id,
+                    DomainTag.group_id == request.group_id,
+                    DomainTag.tag_key == request.tag_key,
+                    DomainTag.tag_value == request.tag_value,
                 )
                 .first()
-            ):
-                return result_json(RE_FAILED, "标签已存在")
-            _info = ServiceTagTable(
-                tag_name=tag_name,
-                create_by=user_id,
             )
-            self.session01.add(_info)
+            if exists:
+                return result_json(RE_FAILED, "标签已存在")
+            tag = DomainTag(
+                group_id=request.group_id,
+                tag_key=request.tag_key,
+                tag_value=request.tag_value,
+                created_by=user_id,
+            )
+            self.session01.add(tag)
             self.session01.commit()
-            tag_id = _info.id
-            return result_json(RE_SUCCESS, "添加标签成功", [tag_id])
+            return result_json(RE_SUCCESS, "添加标签成功", [tag.id])
         except Exception as e:
+            self.session01.rollback()
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
                 __file__,
@@ -1310,15 +1462,14 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    # 获取标签列表
-    def get_service_tag_list(self, body):  # 获取MCP服务标签列表
+    def get_service_tag_list(self, body):
         """
-        获取指定用户创建的MCP服务标签列表，根据用户ID查询数据库中的标签信息
+        获取领域标签列表，可按分组筛选
 
         Args:
-            body (dict): 包含用户ID的字典，包含以下字段：
-                - res_data (dict): 包含用户ID的字典，包含以下字段：
-                    - user_id (str): 用户ID
+            body (dict): 请求参数
+                - group_id (int, optional): 标签分组ID，不传则返回全部
+                - res_data (dict): 用户信息
 
         Returns:
             dict: 包含标签列表的响应结果
@@ -1329,19 +1480,21 @@ class ServiceView:
             )
             if error:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
-
-            user_id = request.res_data.user_id
-            result = self.session01.query(ServiceTagTable).filter(
-                ServiceTagTable.create_by == user_id
-            )
-            tag_list = []
-            for item in result.all():
-                tag_list.append(
-                    {
-                        "tag_id": item.id,
-                        "tag_name": item.tag_name,
-                    }
-                )
+            tag_group_id = getattr(request, "tag_group_id", None)
+            query = self.session01.query(DomainTag)
+            LogSprint.info(f"tag_group_id: {tag_group_id}")
+            if tag_group_id is not None:
+                query = query.filter(DomainTag.group_id == tag_group_id)
+            query = query.order_by(DomainTag.display_order)
+            tag_list = [
+                {
+                    "tag_id": item.id,
+                    "group_id": item.group_id,
+                    "tag_key": item.tag_key,
+                    "tag_value": item.tag_value,
+                }
+                for item in query.all()
+            ]
             return result_json(RE_SUCCESS, "获取标签列表成功", tag_list)
         except Exception as e:
             LogSprint.error(
@@ -1355,14 +1508,14 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    def delete_service_tag(self, body):  # 删除MCP服务标签
+    def delete_service_tag(self, body):
         """
-        删除指定用户创建的MCP服务标签，根据标签ID和用户ID查询数据库中的标签记录并删除
+        删除领域标签及其关联的服务映射
 
         Args:
-            body (dict): 包含标签ID和用户ID的字典，包含以下字段：
+            body (dict): 请求参数
                 - tag_id (int): 标签ID
-                - res_data (dict): 包含用户ID的字典，包含以下字段：
+                - res_data (dict): 用户信息
                     - user_id (str): 用户ID
 
         Returns:
@@ -1376,13 +1529,19 @@ class ServiceView:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
             tag_id = request.tag_id
-            self.session01.query(ServiceTagTable).filter(
-                ServiceTagTable.id == tag_id,
-                ServiceTagTable.create_by == request.res_data.user_id,
-            ).delete()
+            user_id = request.res_data.user_id
+            tag = (
+                self.session01.query(DomainTag)
+                .filter(DomainTag.id == tag_id, DomainTag.created_by == user_id)
+                .first()
+            )
+            if not tag:
+                return result_json(RE_FAILED, "标签不存在或无权删除")
+            self.session01.delete(tag)
             self.session01.commit()
             return result_json(RE_SUCCESS, "删除标签成功", [tag_id])
         except Exception as e:
+            self.session01.rollback()
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
                 __file__,
@@ -1391,6 +1550,163 @@ class ServiceView:
                 exc_info=True,
             )
             return result_json(RE_FAILED, "删除标签失败", [tag_id])
+        finally:
+            self.session01.close()
+
+    @staticmethod
+    def _is_admin(res_data):
+        """判断用户是否为超级管理员"""
+        role_info = getattr(res_data, "role_info", []) or []
+        return any(
+            (r.role_identity if hasattr(r, "role_identity") else r.get("role_identity"))
+            == "admin"
+            for r in role_info
+        )
+
+    def add_tag_group(self, body):
+        """
+        添加标签分组（仅超级管理员）
+
+        Args:
+            body (dict): 请求参数
+                - group_key (str): 分组标识
+                - group_name (str): 分组名称
+                - display_order (int): 排序权重
+                - res_data: 用户信息
+
+        Returns:
+            dict: 包含新分组ID的响应结果
+        """
+        try:
+            request, error = self._validate_body(
+                body, service_schema.AddTagGroupRequest
+            )
+            if error:
+                return result_json(RE_FAILED, f"参数验证失败: {error}")
+
+            if not self._is_admin(request.res_data):
+                return result_json(RE_FAILED, "权限不足，仅超级管理员可操作")
+
+            exists = (
+                self.session01.query(TagGroup)
+                .filter(TagGroup.group_key == request.group_key)
+                .first()
+            )
+            if exists:
+                return result_json(RE_FAILED, "分组标识已存在")
+
+            group = TagGroup(
+                group_key=request.group_key,
+                group_name=request.group_name,
+                display_order=request.display_order,
+                created_by=request.res_data.user_id,
+            )
+            self.session01.add(group)
+            self.session01.commit()
+            return result_json(RE_SUCCESS, "添加标签分组成功", {"group_id": group.id})
+        except Exception as e:
+            self.session01.rollback()
+            LogSprint.error(
+                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
+                __file__,
+                traceback.extract_stack()[-1].lineno,
+                str(e),
+                exc_info=True,
+            )
+            return result_json(RE_FAILED, "添加标签分组失败")
+        finally:
+            self.session01.close()
+
+    def delete_tag_group(self, body):
+        """
+        删除标签分组及其下所有标签和映射（仅超级管理员）
+
+        Args:
+            body (dict): 请求参数
+                - group_id (int): 分组ID
+                - res_data: 用户信息
+
+        Returns:
+            dict: 包含操作结果的响应
+        """
+        try:
+            request, error = self._validate_body(
+                body, service_schema.DeleteTagGroupRequest
+            )
+            if error:
+                return result_json(RE_FAILED, f"参数验证失败: {error}")
+
+            if not self._is_admin(request.res_data):
+                return result_json(RE_FAILED, "权限不足，仅超级管理员可操作")
+
+            group = (
+                self.session01.query(TagGroup)
+                .filter(TagGroup.id == request.group_id)
+                .first()
+            )
+            if not group:
+                return result_json(RE_FAILED, "标签分组不存在")
+
+            self.session01.delete(group)
+            self.session01.commit()
+            return result_json(RE_SUCCESS, "删除标签分组成功")
+        except Exception as e:
+            self.session01.rollback()
+            LogSprint.error(
+                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
+                __file__,
+                traceback.extract_stack()[-1].lineno,
+                str(e),
+                exc_info=True,
+            )
+            return result_json(RE_FAILED, "删除标签分组失败")
+        finally:
+            self.session01.close()
+
+    def get_tag_group(self, body):
+        """
+        查询标签分组列表
+
+        Args:
+            body (dict): 请求参数
+                - res_data: 用户信息
+
+        Returns:
+            dict: 包含分组列表的响应结果
+        """
+        try:
+            request, error = self._validate_body(
+                body, service_schema.GetTagGroupRequest
+            )
+            if error:
+                return result_json(RE_FAILED, f"参数验证失败: {error}")
+
+            groups = (
+                self.session01.query(TagGroup)
+                .order_by(TagGroup.display_order)
+                .all()
+            )
+            group_list = [
+                {
+                    "id": g.id,
+                    "group_key": g.group_key,
+                    "group_name": g.group_name,
+                    "display_order": g.display_order,
+                }
+                for g in groups
+            ]
+            return result_json(RE_SUCCESS, "查询标签分组成功", group_list)
+        except Exception as e:
+            LogSprint.error(
+                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
+                __file__,
+                traceback.extract_stack()[-1].lineno,
+                str(e),
+                exc_info=True,
+            )
+            return result_json(RE_FAILED, "查询标签分组失败")
+        finally:
+            self.session01.close()
 
     # 用户订阅服务
     def user_subscribe_service(self, body):  # 用户订阅服务
@@ -1438,7 +1754,7 @@ class ServiceView:
                     return result_json(RE_FAILED, "已订阅")
                 elif ser_service.subscribe_status == "PENDING":
                     return result_json(RE_FAILED, "审批中")
-                elif ser_service.subscribe_status == "REJECTED":
+                elif ser_service.subscribe_status in ("REJECTED", "CANCELLED"):
                     pass
                 else:
                     LogSprint.error(
@@ -1489,7 +1805,7 @@ class ServiceView:
                     )
                 )
             self.session01.commit()
-            return result_json(RE_SUCCESS, "用户订阅MCP服务已发出")
+            return result_json(RE_SUCCESS, "订阅请求成功，等待管理员审核。")
         except Exception as e:
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
@@ -1538,7 +1854,7 @@ class ServiceView:
                 if ser_service.subscribe_status == "PENDING":
                     return result_json(RE_FAILED, "服务正在审核，暂不支持取消订阅！")
                 else:
-                    ser_service.subscribe_status = "CANCEL"  # 已取消
+                    ser_service.subscribe_status = "CANCELLED"  # 已取消
                     self.session01.commit()
                     self.edit_subscribe_num(service_id, -1)  # 取消订阅后减1
                     return result_json(RE_SUCCESS, "用户取消订阅MCP服务成功")
@@ -1600,19 +1916,16 @@ class ServiceView:
         finally:
             self.session01.close()
 
-    # 获取标签名称
-    def get_service_tag_name(self, tag_ids=[]):
+    def get_service_tag_name(self, service_tags:Dict):
+        """从 service_tags (List[Dict]) 中提取 tag_value 列表"""
         try:
-            tag_name = (
-                self.session01.query(ServiceTagTable)
-                .filter(ServiceTagTable.id.in_(tag_ids))
-                .all()
-            )
-            tag_name = [tag.tag_name for tag in tag_name]
-            return tag_name
-        except Exception as e:
-            self.session01.rollback()
-            generate_logs(f"获取标签名字出错", "get_service_tag_name", "error")
+            tag_list = []
+            for tag in service_tags:
+                tag_key = tag.get("tag_key", "")
+                tag_value = tag.get("tag_value", "")
+                tag_list.append(f"{tag_key}: {tag_value}")
+            return tag_list
+        except Exception:
             return []
 
     # 提交审核（草稿状态才需要）
@@ -1647,52 +1960,10 @@ class ServiceView:
                 _info.status = status
             _info.approve_date = datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S")
             self.session01.commit()
-            secret_encrypted = _info.secret_encrypted
-            credential_type = _info.credential_type
-            service_url = _info.service_url
 
-            secret_encrypted = credential_type + " " + secret_encrypted
-            headers = {
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-                "Authorization": secret_encrypted,
-            }
-            params = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-            response = requests.request(
-                "POST",
-                service_url,
-                headers=headers,
-                data=json.dumps(params),
-                timeout=60,
-            )
-            # 如果请求成功，直接返回响应
-            # print("工具获取：", response.status_code, response.text)
-            if response.status_code == 200:
-                # 清空数据库
-                self.session01.query(McpToolsTable).filter(
-                    McpToolsTable.service_id == service_id
-                ).delete()
-                self.session01.commit()
-                lines = response.text.strip().split("\n")
-                json_line = None
-                for line in lines:
-                    if line.startswith("data:"):
-                        json_line = line.replace("data:", "").strip()
-                data = json.loads(json_line.encode("latin-1").decode("utf-8"))
-                _list = []
-                for item in data["result"]["tools"]:
-                    _list.append(
-                        McpToolsTable(
-                            service_id=service_id,
-                            tool_name=item["name"],
-                            tool_desc=item["description"],
-                            input_schema=str(item.get("inputSchema", "{}")),
-                            output_schema=str(item.get("outputSchema", "{}")),
-                        )
-                    )
-                self.session01.add_all(_list)
-                self.session01.commit()
-                LogSprint.info("MCP服务添加工具成功")
+            if status == "APPROVED" and _info.service_type == "mcp":
+                get_mcp_tools({"service_id": service_id})
+
             return True
         except Exception as e:
             LogSprint.error(
@@ -1841,6 +2112,135 @@ class ServiceView:
                 exc_info=True,
             )
             return "--"
+
+    def _get_service_ids_by_tag(self, group_key, tag_value):
+        """通过标签分组key和标签值查找绑定的 service_id 集合"""
+        tag_group = (
+            self.session01.query(TagGroup)
+            .filter(TagGroup.group_key == group_key)
+            .first()
+        )
+        if not tag_group:
+            return set()
+        domain_tag = (
+            self.session01.query(DomainTag)
+            .filter(
+                DomainTag.group_id == tag_group.id,
+                DomainTag.tag_value == tag_value,
+            )
+            .first()
+        )
+        if not domain_tag:
+            return set()
+        rows = (
+            self.session01.query(ServiceDomainTagMapping.service_id)
+            .filter(ServiceDomainTagMapping.domain_tag_id == domain_tag.id)
+            .all()
+        )
+        return {r.service_id for r in rows}
+
+    def get_subscription_tools(self, body):
+        """获取用户订阅服务的工具扁平列表，支持按 organ / data_type 标签筛选"""
+        try:
+            request, error = self._validate_body(
+                body, service_schema.GetSubscriptionToolsRequest
+            )
+            if error:
+                return result_json(RE_FAILED, f"参数验证失败: {error}")
+
+            user_id = request.res_data.user_id
+            hide_user_id = getattr(request.res_data, "hide_user_id", None) or ""
+
+            LogSprint.info(f"get_subscription_tools\nuser_id: {user_id}\nhide_user_id:{hide_user_id}")
+
+            # {service_id: ["user", "hide_user"]}，两者均订阅时各自保留
+            subs_from_map = {}
+
+            if user_id:
+                user_subscribed = (
+                    self.session01.query(UserServiceTable.service_id)
+                    .filter(
+                        UserServiceTable.user_id == user_id,
+                        UserServiceTable.subscribe_status == "APPROVED",
+                    )
+                    .all()
+                )
+                for r in user_subscribed:
+                    subs_from_map.setdefault(r.service_id, []).append("user")
+
+
+            if hide_user_id:
+                hide_subscribed = (
+                    self.session01.query(UserServiceTable.service_id)
+                    .filter(
+                        UserServiceTable.user_id == hide_user_id,
+                        UserServiceTable.subscribe_status == "APPROVED",
+                    )
+                    .all()
+                )
+                LogSprint.info(f"hide_subscribed: {hide_subscribed}")
+                for r in hide_subscribed:
+                    subs_from_map.setdefault(r.service_id, []).append("hide_user")
+
+            service_ids = set(subs_from_map.keys())
+            if not service_ids:
+                return result_json(RE_SUCCESS, "获取工具列表成功", [])
+
+            if request.organ:
+                organ_sids = self._get_service_ids_by_tag("organ", request.organ)
+                service_ids &= organ_sids
+
+            if request.data_type:
+                dt_sids = self._get_service_ids_by_tag("data_type", request.data_type)
+                service_ids &= dt_sids
+
+            if not service_ids:
+                return result_json(RE_SUCCESS, "获取工具列表成功", [])
+
+            services = (
+                self.session01.query(ServiceTable)
+                .filter(
+                    ServiceTable.service_id.in_(service_ids),
+                    ServiceTable.status == "RUNNING",
+                )
+                .all()
+            )
+            svc_name_map = {s.service_id: s.service_name for s in services}
+            running_ids = set(svc_name_map.keys())
+            if not running_ids:
+                return result_json(RE_SUCCESS, "获取工具列表成功", [])
+
+            tools = (
+                self.session01.query(McpToolsTable)
+                .filter(McpToolsTable.service_id.in_(running_ids))
+                .all()
+            )
+            tool_list = []
+            for t in tools:
+                if t.tool_name in ["loadModel", "unloadModel"]:
+                    continue
+                sources = subs_from_map.get(t.service_id, [])
+                base = {
+                    "tool_id": t.tool_id,
+                    "tool_name": t.tool_name,
+                    "input_schema": json.loads(t.input_schema) if t.input_schema else {},
+                    "service_id": t.service_id,
+                    "service_name": svc_name_map.get(t.service_id, ""),
+                }
+                for source in sources:
+                    tool_list.append({**base, "subs_from": source})
+            return result_json(RE_SUCCESS, "获取工具列表成功", tool_list)
+        except Exception as e:
+            LogSprint.error(
+                "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
+                __file__,
+                traceback.extract_stack()[-1].lineno,
+                str(e),
+                exc_info=True,
+            )
+            return result_json(RE_FAILED, "获取工具列表失败")
+        finally:
+            self.session01.close()
 
 
 class ExtCallServiceView(ServiceView):
@@ -2043,6 +2443,9 @@ class ExtCallServiceView(ServiceView):
             )
             file_count = result.count()
             result = result.offset((page - 1) * page_size).limit(page_size).all()
+            tags_map = self._get_service_tags_batch(
+                [item.service_id for item in result]
+            )
             _list = []
             for item2 in result:
                 if item2.service_id in mcp_ids:
@@ -2056,16 +2459,13 @@ class ExtCallServiceView(ServiceView):
                         continue
                     if pv_status == 0 and user_ser[item2.service_id][0] == 1:
                         continue
+                    _item2_tags = tags_map.get(item2.service_id, [])
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(item2.service_tag)
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "service_desc": item2.description,
                             # "service_url": item2.service_url,
@@ -2083,16 +2483,13 @@ class ExtCallServiceView(ServiceView):
                         status = "未订阅"
                     else:
                         status = "维护中"
+                    _item2_tags = tags_map.get(item2.service_id, [])
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(item2.service_tag)
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "service_desc": item2.description,
                             "service_url": item2.service_url,
@@ -2167,6 +2564,9 @@ class ExtCallServiceView(ServiceView):
             )
             file_count = result.count()
             result = result.offset((page - 1) * page_size).limit(page_size).all()
+            tags_map = self._get_service_tags_batch(
+                [item.service_id for item in result]
+            )
             _list = []
             for item2 in result:
                 if item2.org_id in hide_org_ids:
@@ -2176,6 +2576,7 @@ class ExtCallServiceView(ServiceView):
                 else:
                     source_type = ""
 
+                _item2_tags = tags_map.get(item2.service_id, [])
                 if item2.service_id in mcp_ids:
                     if sub_status == "NOT_SUBSCRIBE":  # 未订阅
                         continue
@@ -2191,12 +2592,8 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(item2.service_tag)
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
                             "service_desc": item2.description,
@@ -2219,12 +2616,8 @@ class ExtCallServiceView(ServiceView):
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": self._parse_service_tag(
-                                item2.service_tag
-                            ),  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                self._parse_service_tag(item2.service_tag)
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
                             "service_desc": item2.description,

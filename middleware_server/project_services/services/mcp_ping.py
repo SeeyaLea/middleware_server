@@ -1,7 +1,6 @@
 import traceback
 import json
 import asyncio
-import threading
 from typing import Optional
 
 import httpx
@@ -191,11 +190,7 @@ def ping_mcp_service(body):  # 页面ping 并获取工具
         )
 
         if client.ping():
-            data = {"service_id": service_id}
-            # 使用 threading 替代 _thread，更安全
-            thread = threading.Thread(target=get_mcp_tools, args=(data,))
-            thread.daemon = True
-            thread.start()
+            get_mcp_tools({"service_id": service_id})
             return True
         else:
             return False

@@ -13,7 +13,8 @@ def send_unpuzzle_register_request(
     task_type,
     server_name,
     server_desc,
-    onnx_path,
+    server_type,
+    model_weight_path,
     model_config_path,
 ):
     """
@@ -39,7 +40,8 @@ def send_unpuzzle_register_request(
         "task_type": task_type,
         "server_name": server_name,
         "server_desc": server_desc,
-        "onnx_path": onnx_path,
+        "server_type": server_type,
+        "model_weight_path": model_weight_path,
         "model_config_path": model_config_path,
     }
     LogSprint.info("UnPuzzle 注册请求数据: %s", register_data)

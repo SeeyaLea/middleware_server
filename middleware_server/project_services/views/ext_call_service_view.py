@@ -7,7 +7,6 @@ version: 2026-02-12
 from datetime import datetime
 import traceback
 import json
-import ast
 from sqlalchemy import or_
 from project_services.services.apikey_service import _generate_pv_api_key
 from project_services.models.service import UserServiceTable, ServiceTable, McpToolsTable
@@ -158,99 +157,6 @@ class ExtCallServiceView(ServiceView):
         finally:
             self.session01.close()
 
-    # def get_user_mcp_list(self, body):  #
-    #     try:
-    #         print(3333)
-    #         page = body["page"]
-    #         page_size = body["page_size"]
-    #         user_id = body.get("user_id", "")
-    #         hide_user_id = body.get("hide_user_id", "")
-    #         # auth_code = body["auth_code"]
-    #         indexs = body["indexs"]
-    #         service_name = indexs.get("service_name", "")
-    #         service_type = indexs.get("service_type", "")
-    #         sub_status = indexs.get("sub_status", "已订阅")
-    #         pv_status = indexs.get("pv_status", 1)  # 0:停用 1:启用
-    #         hide_org_ids = self.get_org_id([hide_user_id])
-    #         user_org_ids = self.get_org_id([user_id])
-    #         org_ids = hide_org_ids + user_org_ids
-    #
-    #         # 根据用户ID获取出订阅的mcp
-    #         _info = self.session01.query(UserServiceTable).filter(
-    #             UserServiceTable.user_id.in_([user_id, hide_user_id]),
-    #             UserServiceTable.status == "APPROVED").all()
-    #         user_ser = {}
-    #         mcp_ids = []
-    #         for item1 in _info:
-    #             mcp_ids.append(item1.service_id)
-    #             user_ser[item1.service_id] = [item1.pv_status]
-    #
-    #         result = self.session01.query(ServiceTable).filter(
-    #             or_(ServiceTable.org_id.in_(org_ids),
-    #                 ServiceTable.visibility == "PUBLIC"),
-    #             service_type.like("%" + service_type + "%"),
-    #             ServiceTable.service_name.like("%" + service_name + "%"))
-    #         file_count = result.count()
-    #         result = result.offset((page - 1) * page_size).limit(page_size).all()
-    #         _list = []
-    #         for item2 in result:
-    #             if item2.service_id in mcp_ids:
-    #                 if sub_status == "未订阅":
-    #                     continue
-    #                 if item2.status == "RUNNING":
-    #                     status = "已订阅"
-    #                 else:
-    #                     status = "维护中"
-    #                 if pv_status == 1 and user_ser[item2.service_id][0] == 0:
-    #                     continue
-    #                 if pv_status == 0 and user_ser[item2.service_id][0] == 1:
-    #                     continue
-    #                 _list.append({
-    #                     "service_id": item2.service_id,
-    #                     "service_name": item2.service_name,
-    #                     "service_tag": ast.literal_eval(item2.service_tag),  # 服务标签
-    #                     "ser_tag_name": self.get_service_tag_name(ast.literal_eval(item2.service_tag)),
-    #                     "logo_img": item2.logo_img,
-    #                     "service_desc": item2.description,
-    #                     # "service_url": item2.service_url,
-    #                     "service_type": item2.service_type,
-    #                     "version": item2.version,
-    #                     "status": status,
-    #                     "pv_status": user_ser[item2.service_id][0],
-    #                     # "create_date": datetime.strftime(item2.create_date, "%Y-%m-%d %H:%M:%S")
-    #                 })
-    #             else:
-    #                 if sub_status == "已订阅":
-    #                     continue
-    #                 if item2.status == "RUNNING":
-    #                     status = "未订阅"
-    #                 else:
-    #                     status = "维护中"
-    #                 _list.append({
-    #                     "service_id": item2.service_id,
-    #                     "service_name": item2.service_name,
-    #                     "service_tag": ast.literal_eval(item2.service_tag),  # 服务标签
-    #                     "ser_tag_name": self.get_service_tag_name(ast.literal_eval(item2.service_tag)),
-    #                     "logo_img": item2.logo_img,
-    #                     "service_desc": item2.description,
-    #                     "service_url": item2.service_url,
-    #                     "service_type": item2.service_type,
-    #                     "version": item2.version,
-    #                     "status": status,
-    #                     "pv_status": 0,
-    #                     # "create_date": datetime.strftime(item2.create_date, "%Y-%m-%d %H:%M:%S")
-    #                 })
-    #         data = {"page": page, "page_size": page_size, "total": file_count, "records": _list}
-    #         print(data)
-    #         return result_json(RE_SUCCESS, "获取公开MCP服务列表成功", data=data)
-    #     except Exception as e:
-    #         print(444)
-    #         LogSprint.error("\033[1;31m 在%s的第%d行发生错误: %s \033[0m", __file__,
-    #                         traceback.extract_stack()[-1].lineno, str(e), exc_info=True)
-    #         return result_json(RE_FAILED, "获取公开MCP服务列表失败")
-    #     finally:
-    #         self.session01.close()
-
     def get_manage_mcp_list(self, body):  # 应用商店
         try:
             page = body["page"]
@@ -258,10 +164,11 @@ class ExtCallServiceView(ServiceView):
             user_id = body.get("user_id", "")
             hide_user_id = body.get("hide_user_id", "")
             indexs = body["indexs"]
-            service_name = indexs.get("service_name", "")
-            service_type = indexs.get("service_type", "")
+            service_name = indexs.get("service_name", "*")
+            service_type = indexs.get("service_type", [])
+            mcp_service_type = indexs.get("mcp_service_type", "*")
             sub_status = indexs.get("sub_status", "")
-            pv_status = indexs.get("pv_status", 1)  # 0:停用 1:启用
+            pv_status = indexs.get("pv_status", "")  # 0:停用 1:启用
             # hide_org_ids = self.get_org_id([hide_user_id])
             # user_org_ids = self.get_org_id([user_id])
             # org_ids = hide_org_ids + user_org_ids
@@ -275,10 +182,10 @@ class ExtCallServiceView(ServiceView):
                 )
                 .all()
             )
-            user_ser = {}  #
-            mcp_ids = []  #
-            user_mcp = []
-            org_mcp = []
+            user_ser = {}  # 记录启停状态
+            mcp_ids = []  # 已订阅部分
+            user_mcp = []  # 个人可查看的
+            org_mcp = []  # 符合组织查看的
             for item1 in _info:
                 if item1.user_id == hide_user_id:
                     org_mcp.append(item1.service_id)
@@ -292,11 +199,18 @@ class ExtCallServiceView(ServiceView):
                     ServiceTable.org_id.in_(org_ids),
                     ServiceTable.visibility == "PUBLIC",
                 ),
-                ServiceTable.service_type.like("%" + service_type + "%"),
+                ServiceTable.status.in_(["RUNNING", "MAINTENANCE"]),
+                # ServiceTable.service_type.like("%" + service_type + "%"),
+                ServiceTable.service_subtype.like("%" + mcp_service_type + "%"),
                 ServiceTable.service_name.like("%" + service_name + "%"),
             )
+            if service_type:
+                result = result.filter(ServiceTable.service_type.in_(service_type))
             file_count = result.count()
             result = result.offset((page - 1) * page_size).limit(page_size).all()
+            tags_map = self._get_service_tags_batch(
+                [item.service_id for item in result]
+            )
             _list = []
             for item2 in result:
                 if item2.service_id in org_mcp:
@@ -306,6 +220,7 @@ class ExtCallServiceView(ServiceView):
                 else:
                     source_type = ""
 
+                _item2_tags = tags_map.get(item2.service_id, [])
                 if item2.service_id in mcp_ids:
                     if sub_status == "NOT_SUBSCRIBE":  # 未订阅
                         continue
@@ -317,20 +232,18 @@ class ExtCallServiceView(ServiceView):
                         continue
                     if pv_status == 0 and user_ser[item2.service_id] == 1:
                         continue
-                    service_tag_value = self._parse_service_tag(item2.service_tag)
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": service_tag_value,  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                service_tag_value
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
                             "service_desc": item2.description,
                             # "service_url": item2.service_url,
                             "service_type": item2.service_type,
+                            "mcp_service_type": item2.service_subtype,
                             "version": item2.version,
                             "status": status,
                             "pv_status": user_ser[item2.service_id],
@@ -340,26 +253,26 @@ class ExtCallServiceView(ServiceView):
                         }
                     )
                 else:  # 未订阅 的 服务
+                    if pv_status != "":
+                        continue
                     if sub_status == "APPROVED":
                         continue
                     if item2.status == "RUNNING":
                         status = "NOT_SUBSCRIBE"
                     else:
                         status = "MAINTENANCE"
-                    service_tag_value = self._parse_service_tag(item2.service_tag)
                     _list.append(
                         {
                             "service_id": item2.service_id,
                             "service_name": item2.service_name,
-                            "service_tag": service_tag_value,  # 服务标签
-                            "ser_tag_name": self.get_service_tag_name(
-                                service_tag_value
-                            ),
+                            "service_tag": _item2_tags,
+                            "ser_tag_name": self.get_service_tag_name(_item2_tags),
                             "logo_img": item2.logo_img,
                             "source_type": source_type,
                             "service_desc": item2.description,
                             "service_url": item2.service_url,
                             "service_type": item2.service_type,
+                            "mcp_service_type": item2.service_subtype,
                             "version": item2.version,
                             "status": status,
                             "pv_status": 0,
@@ -368,12 +281,16 @@ class ExtCallServiceView(ServiceView):
                             ),
                         }
                     )
+
+            if sub_status or pv_status != "":
+                file_count = len(_info)
             data = {
                 "page": page,
                 "page_size": page_size,
                 "total": file_count,
                 "records": _list,
             }
+            #LogSprint.info(data)
             return result_json(RE_SUCCESS, "获取MCP列表成功", data=data)
         except Exception as e:
             LogSprint.error(

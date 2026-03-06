@@ -578,6 +578,25 @@ class CreateHideUser(web.RequestHandler):
             self.write(res_json)
 
 
+class DeleteHideUser(web.RequestHandler):
+    interval = 1
+    executor = ThreadPoolExecutor(10)
+
+    @run_on_executor
+    def post(self):
+        self.set_header("Content-type", "application/json")
+        self.set_header('Connection', 'close')
+        self.set_header('Server', 'TornadoServer/6.1')
+        try:
+            data = json.loads(self.request.body)
+            generate_logs(data, api_name="DeleteHideUser")
+            res_json = Users().delete_hide_user(data)
+            self.write(res_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")
+            res_json = json.dumps({"status": 202, "data": None, "message": "删除隐藏用户失败"})
+            self.write(res_json)
+
 class IsExitAuthorizationCode(web.RequestHandler):
     interval = 1
     executor = ThreadPoolExecutor(10)

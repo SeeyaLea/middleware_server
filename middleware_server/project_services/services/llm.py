@@ -105,7 +105,7 @@ def test_openai_connectivity_sync(
             if model_name in model_ids:
                 return (
                     True,
-                    f"连接成功，模型 '{model_name}' 可用。共 {len(models)} 个模型",
+                    f"连接成功，模型 '{model_name}' 可用。",
                     models,
                 )
             else:

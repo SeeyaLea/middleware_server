@@ -9,6 +9,15 @@ LOG_DIR_NAME = "/home/workenv/omni_middleware/middleware_server/logs"  # 日志�
 LOG_FORMAT = "%(asctime)s - %(filename)s[line:%(lineno)d] - %(levelname)s: %(message)s"  # 日志格式
 LOG_BACKUP_COUNT = 30  # 日志备份保留天数
 
+# ===== JWT配置 =====
+# 前端用户JWT密钥
+USER_JWT_SECRET = "9kC6x7icTxxG8nWE"
+USER_JWT_ALGORITHM = "HS256"
+
+# 服务间JWT密钥（与其他服务约定）
+SERVICE_JWT_SECRET = "S2v8KxPmQ7wR3jN5"
+SERVICE_JWT_ALGORITHM = "HS256"
+
 # 接口加密密钥
 API_SECRET = "2FC17EB26DF8678DB23A31803218F09AB69D7469PV"
 

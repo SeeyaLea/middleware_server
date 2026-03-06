@@ -335,42 +335,30 @@ class SubscribeService(BaseHandler):
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
         try:
-            data = json.loads(self.request.body)  # 获得请求参数
+            data = json.loads(self.request.body)
             generate_logs(data, api_name="SubscribeService")
             result_json = ServiceView().user_subscribe_service(data)
             self.write(result_json)
         except Exception as e:
-            generate_logs(e, log_type="except")  # 添加系统日志
+            generate_logs(e, log_type="except")
             result_json = json.dumps(
                 {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
             )
             self.write(result_json)
 
-
-class UnSubscribeService(BaseHandler):
-    """取消订阅服务"""
-
-    interval = 1
-    executor = ThreadPoolExecutor(10)
-
-    def prepare(self):
-        permission = check_permission(self.request)
-        if not permission[0]:
-            self.write(json.dumps({"status": 209, "message": permission[1]}))
-            self.finish()
-
     @run_on_executor
-    def post(self):
+    def delete(self, service_id):
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
         try:
-            data = json.loads(self.request.body)  # 获得请求参数
+            data = json.loads(self.request.body) if self.request.body else {}
+            data["service_id"] = int(service_id)
             generate_logs(data, api_name="UnSubscribeService")
             result_json = ServiceView().user_cancel_subscribe_service(data)
             self.write(result_json)
         except Exception as e:
-            generate_logs(e, log_type="except")  # 添加系统日志
+            generate_logs(e, log_type="except")
             result_json = json.dumps(
                 {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
             )
@@ -378,7 +366,7 @@ class UnSubscribeService(BaseHandler):
 
 
 class ServiceMarketList(BaseHandler):
-    """订阅服务列表"""
+    """服务市场列表"""
 
     interval = 1
     executor = ThreadPoolExecutor(10)
@@ -465,7 +453,7 @@ class GetMcpToolsList(BaseHandler):  # mcp 工具列表
 
 
 # 添加标签
-class AddServiceTags(BaseHandler):
+class ServiceTags(BaseHandler):
     interval = 1
     executor = ThreadPoolExecutor(10)
 
@@ -492,19 +480,8 @@ class AddServiceTags(BaseHandler):
             )
             self.write(result_json)
 
-
-class DeleteServiceTags(BaseHandler):
-    interval = 1
-    executor = ThreadPoolExecutor(10)
-
-    def prepare(self):
-        permission = check_permission(self.request)
-        if not permission[0]:
-            self.write(json.dumps({"status": 209, "message": permission[1]}))
-            self.finish()
-
     @run_on_executor
-    def post(self):
+    def delete(self):
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
@@ -521,6 +498,7 @@ class DeleteServiceTags(BaseHandler):
             self.write(result_json)
 
 
+
 class GetServiceTagsList(BaseHandler):
     interval = 1
     executor = ThreadPoolExecutor(10)
@@ -533,7 +511,7 @@ class GetServiceTagsList(BaseHandler):
             self.finish()
 
     @run_on_executor
-    def get(self):
+    def post(self):
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
@@ -549,6 +527,65 @@ class GetServiceTagsList(BaseHandler):
                 {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
             )
             self.write(result_json)
+
+
+class TagGroup(BaseHandler):
+    interval = 1
+    executor = ThreadPoolExecutor(10)
+
+    def prepare(self):
+        permission = check_permission(self.request)
+        if not permission[0]:
+            self.write(json.dumps({"status": 209, "message": permission[1]}))
+            self.finish()
+
+    @run_on_executor
+    def post(self):
+        self.set_header("Content-type", "application/json")
+        self.set_header("Connection", "close")
+        self.set_header("Server", "TornadoServer/6.4")
+        try:
+            data = json.loads(self.request.body)
+            generate_logs(data, api_name="AddTagGroup")
+            result_json = ServiceView().add_tag_group(data)
+            self.write(result_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")
+            self.write(json.dumps(
+                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+            ))
+
+    @run_on_executor
+    def delete(self):
+        self.set_header("Content-type", "application/json")
+        self.set_header("Connection", "close")
+        self.set_header("Server", "TornadoServer/6.4")
+        try:
+            data = json.loads(self.request.body)
+            generate_logs(data, api_name="DeleteTagGroup")
+            result_json = ServiceView().delete_tag_group(data)
+            self.write(result_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")
+            self.write(json.dumps(
+                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+            ))
+
+    @run_on_executor
+    def get(self):
+        self.set_header("Content-type", "application/json")
+        self.set_header("Connection", "close")
+        self.set_header("Server", "TornadoServer/6.4")
+        try:
+            data = json.loads(self.request.body)
+            generate_logs(data, api_name="GetTagGroup")
+            result_json = ServiceView().get_tag_group(data)
+            self.write(result_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")
+            self.write(json.dumps(
+                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+            ))
 
 
 class PvUserGetMcpList(BaseHandler):  # pv 用户端获取mcp列表
@@ -696,3 +733,30 @@ class PvStartOrStopMcp(BaseHandler):  # 启动或停止mcp服务
 #             generate_logs(e, log_type="except")  # 添加系统日志
 #             result_json = json.dumps({"status": 202, "data": None, "message": "请求异常,稍后再试!"})
 #             self.write(result_json)
+
+class SubscriptionTools(web.RequestHandler):
+    interval = 1
+    executor = ThreadPoolExecutor(10)
+
+    def prepare(self):
+        permission = check_permission(self.request)
+        if not permission[0]:
+            self.write(json.dumps({"status": 209, "message": permission[1]}))
+            self.finish()
+
+    @run_on_executor
+    def post(self):
+        self.set_header("Content-type", "application/json")
+        self.set_header("Connection", "close")
+        self.set_header("Server", "TornadoServer/6.1")
+        try:
+            data = json.loads(self.request.body)
+            generate_logs(data, api_name="SubscriptionTools")
+            res_json = ServiceView().get_subscription_tools(data)
+            self.write(res_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")
+            res_json = json.dumps(
+                {"status": 202, "data": None, "message": "获取MCP调用量失败"}
+            )
+            self.write(res_json)

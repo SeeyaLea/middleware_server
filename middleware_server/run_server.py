@@ -20,10 +20,9 @@ if __name__ == "__main__":
             ("/mid/Msg/DeleteMsg", api.DeleteMsg),
             ("/mid/Msg/DeleteAllMsg", api.DeleteAllMsg),
             # 审批模块
-            ("/mid/Approve/GetOrgConfig", api.GetOrgConfig),
-            ("/mid/Approve/UdpateOrgConfig", api.UdpateOrgConfig),
-            ("/mid/Approve/ApproveList", api.ApproveList),
-            ("/mid/Approve/UpdateApprove", api.UpdateApprove),
+            ("/mid/approve/config", api.OrgConfig),
+            ("/mid/approve/list", api.ApproveList),
+            ("/mid/approve/UpdateApprove", api.UpdateApprove),
             # apikey模块
             ("/mid/Apikey/ApikeyList", api.ApikeyList),
             ("/mid/Apikey/CreateApikey", api.CreateApikey),
@@ -52,6 +51,7 @@ if __name__ == "__main__":
             ("/mid/User/GetOrganizationsList", api.GetOrganizationsList),
             ("/mid/User/UpdateOrganizationsStatus", api.UpdateOrganizationsStatus),
             ("/mid/User/CreateHideUser", api.CreateHideUser),
+            ("/mid/User/DeleteHideUser", api.DeleteHideUser),
             ("/mid/User/IsExitAuthorizationCode", api.IsExitAuthorizationCode),
             # 系统统计模块
             ("/mid/system/ServersStatistics", api.ServersStatistics),
@@ -59,24 +59,27 @@ if __name__ == "__main__":
             ("/mid/system/ServerStatusStatistics", api.ServerStatusStatistics),
             ("/mid/system/ApiResponseTime", api.ApiResponseTime),
             ("/mid/system/ServiceInvokeStatistics", api.ServiceInvokeStatistics),
-            # MCP服务模块
-            ("/mid/service/AddService", api.AddService),
+            # 服务模块
+            ("/mid/service", api.AddService),
             ("/mid/service/DeleteService", api.DeleteService),
             ("/mid/service/UpdateService", api.UpdateService),
-            ("/mid/service/GetServiceList", api.GetServiceList),
-            ("/mid/service/GetServiceDetail", api.GetServiceDetail),
-            ("/mid/service/MySubscribeList", api.MySubscribeList),
-            ("/mid/service/ServiceMarketList", api.ServiceMarketList),
+            ("/mid/service/list", api.GetServiceList),
+            ("/mid/service/detail", api.GetServiceDetail),
+            ("/mid/service/market/list", api.ServiceMarketList),
             ("/mid/service/GetMcpToolsList", api.GetMcpToolsList),
-            ("/mid/service/PingServiceTest", api.PingServiceTest),
+            ("/mid/service/ping", api.PingServiceTest),
             ("/mid/service/StartOrStopService", api.StartOrStopService),
             ("/mid/service/MaintenanceService", api.MaintenanceService),
             ("/mid/service/ApprovalService", api.ApprovalService),
-            ("/mid/service/SubscribeService", api.SubscribeService),
-            ("/mid/service/UnSubscribeService", api.UnSubscribeService),
-            ("/mid/service/AddServiceTags", api.AddServiceTags),
-            ("/mid/service/DeleteServiceTags", api.DeleteServiceTags),
-            ("/mid/service/GetServiceTagsList", api.GetServiceTagsList),
+            ("/mid/service/subscription", api.SubscribeService),  # 订阅服务
+            ("/mid/service/subscription/list", api.MySubscribeList), # 订阅列表
+            ("/mid/service/subscription/tools", api.SubscriptionTools), # 获取订阅服务的工具列表
+            ("/mid/service/subscription/([^/]+)", api.SubscribeService),  # 取消订阅
+            # 标签管理
+            ("/mid/service/tag-group", api.TagGroup),
+            ("/mid/service/tags", api.ServiceTags),
+            ("/mid/service/tags/list", api.GetServiceTagsList),
+
             ("/mid/service/ServiceSubscriptionNum", api.ServiceSubscriptionNum), # MCP订阅量统计图
             ("/mid/service/ServiceInvokeNum", api.ServiceInvokeNum), # MCP调用量统计图
             # PV系统API
@@ -88,7 +91,7 @@ if __name__ == "__main__":
                 "/mid/mcp_service/PvUserGetMcpList",
                 api.PvUserGetMcpList,
             ),  # pv用户端获取MCP服务列表
-            ("/mid/mcp_service/UserGetModuleList", api.UserGetModuleList),  # 模型列表
+            ("/mid/mcp_service/UserGetModuleList", api.UserGetModuleList),  # 模型列表  ->  我的订阅
             ("/mid/mcp_service/PvSubscribeMcp", api.PvSubscribeMcp),  # 订阅MCP服务
             (
                 "/mid/mcp_service/PvUnsubscribeMcp",
@@ -99,11 +102,11 @@ if __name__ == "__main__":
                 api.PvStartOrStopMcp,
             ),  # 启动、停止MCP服务
             # UnPuzzle API
-            ("/mid/unpuzzle/DeployUnPuzzleModel", api.DeployUnPuzzleModel),
-            ("/mid/unpuzzle/UnPuzzleDeployCallback", api.UnPuzzleDeployCallback),
-            ("/mid/unpuzzle/LoadUnPuzzleModel", api.LoadUnPuzzleModel),
-            ("/mid/unpuzzle/UnloadUnPuzzleModel", api.UnloadUnPuzzleModel),
-            ("/mid/unpuzzle/UpdateModelStatus", api.UpdateModelStatus),
+            ("/mid/service/deploy", api.DeployUnPuzzleModel),
+            ("/mid/service/deploy/callback", api.UnPuzzleDeployCallback),
+            ("/mid/service/model/load", api.LoadUnPuzzleModel),
+            ("/mid/service/model/unload", api.UnloadUnPuzzleModel),
+            ("/mid/service/model/status", api.UpdateModelStatus),
         ],
         static_path="./static",
         autoreload=True,

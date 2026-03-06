@@ -8,10 +8,7 @@ from datetime import datetime
 from sqlalchemy import Integer, String, Text, Column, DateTime, Boolean
 
 from project_services.database.pg_connection import my_engine
-
-from sqlalchemy.ext.declarative import declarative_base
-
-Base = declarative_base()
+from project_services.models.base import Base
 
 
 class ServiceTable(Base):
@@ -26,41 +23,21 @@ class ServiceTable(Base):
     provider_id = Column(String(255), nullable=False, comment="服务提供者ID")
     service_name = Column(String(255), nullable=False, comment="服务名称")
     service_type = Column(
-        String(255), nullable=False, comment="服务类型: mcp, unpuzzle_mcp, vlm, llm"
+        String(255), nullable=False, comment="服务类型: mcp, llm"
     )
-    mcp_service_type = Column(
+    service_subtype = Column(
         String(255),
         nullable=True,
         default="",
-        comment="MCP服务类型: 分类模型, 分割模型, VLM分析, AI Copilot",
+        comment="服务子类型，比如mcp服务分为分类模型, 分割模型, 生存预测模型;llm 服务分为vlm 和 llm",
     )
-    onnx_path = Column(
-        Text,
+    is_internal = Column(
+        Boolean,
         nullable=True,
-        default="",
-        comment="ONNX模型路径（仅当MCP服务类型为UnPuzzle MCP时有效）",
-    )
-    model_config_path = Column[str](
-        Text,
-        nullable=True,
-        default="",
-        comment="模型配置路径（仅当MCP服务类型为UnPuzzle MCP时有效）",
-    )
-    data_type = Column(
-        String(255),
-        nullable=True,
-        default="",
-        comment="数据类型（仅当MCP服务类型为UnPuzzle MCP时有效）",
-    )
-    task_type = Column(
-        String(255),
-        nullable=True,
-        default="",
-        comment="任务类型（仅当MCP服务类型为UnPuzzle MCP时有效）",
+        comment="是内部服务"
     )
     description = Column(Text, nullable=True, comment="服务描述", default="")
     service_url = Column(Text, nullable=True, comment="服务地址", default="")
-    service_tag = Column(Text, nullable=True, comment="服务标签", default="[]")
     logo_img = Column(Text, nullable=True, comment="logo图标", default="")
     credential_type = Column(String(255), nullable=True, comment="凭证类型", default="")
     secret_encrypted = Column(Text, nullable=True, comment="凭证密文", default="")
@@ -76,7 +53,7 @@ class ServiceTable(Base):
         String(255),
         nullable=False,
         default="PENDING",
-        comment="服务状态: DRAFT(草稿), PENDING(审核中)， RUNNING(运行中), MAINTENANCE(维护)，REJECTED(已拒绝) "
+        comment="服务状态: DRAFT(草稿), PENDING(审核中)， RUNNING(运行中)，REJECTED(已拒绝) "
         "STOPPED(已停止), DELETED(已删除）",
     )
     # 未被订阅：
@@ -102,18 +79,6 @@ class ServiceTable(Base):
         nullable=True,
         comment="模型状态: UNLOADED(未加载), LOADING(加载中), LOADED(已加载), FAILED(加载失败)",
     )
-
-
-class ServiceTagTable(Base):
-    """
-    MCP标签表
-
-    """
-
-    __tablename__ = "service_tag_table"
-    id = Column(Integer, primary_key=True, autoincrement=True, comment="标签id")
-    tag_name = Column(String(255), comment="标签名称")
-    create_by = Column(String(255), comment="创建人")
 
 
 class McpToolsTable(Base):
@@ -146,9 +111,6 @@ class UserServiceTable(Base):
     subscribe_status = Column(
         String(255), nullable=False, default="PENDING", comment="订阅状态 "
     )
-    pv_status = Column(
-        Integer, nullable=False, default=0, comment="PV状态"
-    )  # 0:停用 1:启用
     subscribe_date = Column(
         DateTime,
         nullable=False,
@@ -157,4 +119,4 @@ class UserServiceTable(Base):
     )
 
 
-metadata = Base.metadata.create_all(my_engine)  # 将模型映射到数据库中
+metadata = Base.metadata
