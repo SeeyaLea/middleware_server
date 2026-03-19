@@ -47,7 +47,7 @@ class MCPClient:
         """异步 ping MCP 服务"""
         try:
             headers = self._get_auth_headers()
-
+            LogSprint.info(f"ping mcp headers: {str(headers)}")
             if self.transport_type == "sse":
                 async with sse_client(
                     url=self.service_url,

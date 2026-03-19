@@ -1,13 +1,10 @@
 import requests
 
 from project_services.services.os_logs import LogSprint
-from project_services.config import (
-    UNPUZZLE_MCP_REGISTER_URL,
-    UNPUZZLE_MCP_UNREGISTER_URL,
-)
 
 
 def send_unpuzzle_register_request(
+    deploy_url,
     service_id,
     data_type,
     task_type,
@@ -26,7 +23,7 @@ def send_unpuzzle_register_request(
         task_type: 任务类型
         server_name: 服务名称
         server_desc: 服务描述
-        onnx_path: ONNX 模型路径
+        model_weight_path: ONNX 模型路径 / CKPT 模型路径
         model_config_path: 模型配置文件路径
 
     Returns:
@@ -44,12 +41,12 @@ def send_unpuzzle_register_request(
         "model_weight_path": model_weight_path,
         "model_config_path": model_config_path,
     }
-    LogSprint.info("UnPuzzle 注册请求数据: %s", register_data)
+    LogSprint.info(f"向{deploy_url}请求部署本地服务: {register_data}")
 
     try:
         # 发送注册请求
         response = requests.post(
-            UNPUZZLE_MCP_REGISTER_URL,
+            deploy_url,
             json=register_data,
             headers={"Content-Type": "application/json"},
             timeout=30,
@@ -75,7 +72,7 @@ def send_unpuzzle_register_request(
         return False, f"UnPuzzle 注册请求异常: {str(req_e)}"
 
 
-def send_unpuzzle_unregister_request(service_id):
+def send_unpuzzle_unregister_request(deploy_url, service_id):
     """
     向 MCP 部署服务端发送 UnPuzzle 注销服务请求
 
@@ -90,12 +87,12 @@ def send_unpuzzle_unregister_request(service_id):
     unregister_data = {
         "server_id": str(service_id),
     }
-    LogSprint.info("UnPuzzle 停止服务请求数据: %s", unregister_data)
+    LogSprint.info(f"向{deploy_url}请求删除本地部署服务: {unregister_data}", )
 
     try:
         # 发送注销请求
         response = requests.post(
-            UNPUZZLE_MCP_UNREGISTER_URL,
+            deploy_url,
             json=unregister_data,
             headers={"Content-Type": "application/json"},
             timeout=30,
@@ -103,19 +100,19 @@ def send_unpuzzle_unregister_request(service_id):
 
         if response.status_code == 200:
             response_data = response.json()
-            LogSprint.info("UnPuzzle 停止服务请求成功: %s", response_data)
+            LogSprint.info("删除本地部署服务成功: %s", response_data)
             return True, response_data
         else:
             error_msg = f"状态码: {response.status_code}, 响应: {response.text}"
-            LogSprint.error("UnPuzzle 停止服务失败, %s", error_msg)
-            return False, f"MCP 部署服务端停止服务失败: {response.text}"
+            LogSprint.error("删除本地部署服务, %s", error_msg)
+            return False, f"部署服务端停止服务失败: {response.text}"
 
     except requests.exceptions.Timeout:
         LogSprint.error("UnPuzzle 停止服务请求超时")
-        return False, "MCP 部署服务端请求超时，请稍后重试"
+        return False, "部署服务端请求超时，请稍后重试"
     except requests.exceptions.ConnectionError:
-        LogSprint.error("MCP 部署服务端连接失败")
-        return False, "无法连接到 MCP 部署服务端，请稍后重试"
+        LogSprint.error("部署服务端连接失败")
+        return False, "无法连接到部署服务端，请稍后重试"
     except Exception as req_e:
-        LogSprint.error("UnPuzzle 停止服务请求异常: %s", str(req_e))
-        return False, f"UnPuzzle 停止服务请求异常: {str(req_e)}"
+        LogSprint.error("删除本地部署服务请求异常: %s", str(req_e))
+        return False, f"删除本地部署服务请求异常: {str(req_e)}"

@@ -57,11 +57,9 @@ from project_services.api.user_api import (
     IsExitAuthorizationCode,
 )
 from project_services.api.service_api import (
-    AddService,
+    Service,
     GetServiceList,
-    DeleteService,
     GetServiceDetail,
-    UpdateService,
     MySubscribeList,
     StartOrStopService,
     PingServiceTest,

@@ -66,7 +66,8 @@ def generate_logs(data, api_name=None, log_type="info"):
     if api_name:
         split_line = "=====" * 5 + str(api_name) + "=====" * 5
         logging.info("\033[1;37m %s \033[0m", split_line)  # 白色日志
-        logging.info("\033[1;36m %s \033[0m", str(data))  # 蓝色日志
+        log_data = {k: v for k, v in data.items() if k != "logo_img"} if isinstance(data, dict) else data
+        logging.info("\033[1;36m %s \033[0m", str(log_data))  # 蓝色日志
         return 1
     elif log_type == "error":  # 错误，红色日志
         logging.error('\033[1;31m "%s" \033[0m', str(data))  # 红色日志

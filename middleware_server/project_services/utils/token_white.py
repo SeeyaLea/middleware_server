@@ -26,5 +26,15 @@ SERVICE_ACCESS_MAP = {
         "load",
         "unload",
         "status",
+        "service"
     ],
+    "PuzzleOmni":[
+        "deploy",
+        "load",
+        "unload",
+        "status",
+        "service",
+        "list",
+        "subscription"
+    ]
 }

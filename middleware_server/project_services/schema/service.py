@@ -69,16 +69,21 @@ class DeleteServiceRequest(BaseModel):
 class UpdateServiceRequest(BaseModel):
     """更新服务请求参数模型"""
 
+    res_data: ResDataUser
     service_id: int
-    service_name: str
-    description: str
-    service_url: str
-    logo_img: str
-    visibility: str
-    version: str
-    credential_type: Optional[str] = ""
-    secret_encrypted: Optional[str] = ""
-    service_tag: List[int] = Field(default_factory=list, description="domain_tag_id 列表")
+    service_name: Optional[str] = None
+    description: Optional[str] = None
+    service_type: Literal["mcp", "llm"] | None = None
+    service_subtype: Literal["cls", "seg", "reg", "general", "vlm", "llm"] | None = None
+    is_internal: Optional[bool] = None
+    service_url: Optional[str] = None
+    logo_img: Optional[str] = None
+    visibility: Literal["PUBLIC", "SELF", "ORG"] | None = None
+    version: Optional[str] = None
+    change_log: Optional[str] = None
+    credential_type: Optional[str] = None
+    secret_encrypted: Optional[str] = None
+    service_tag: Optional[List[int]] = None
 
 
 class GetServiceDetailRequest(BaseModel):
@@ -237,8 +242,8 @@ class PingServiceRequest(BaseModel):
 
     service_id: Optional[int] = None
     # service_name: str
-    # secret_encrypted: str = ""
-    # credential_type: str = ""
+    secret_encrypted: Optional[str] = None
+    credential_type: Optional[str] = None
     # service_url: str
     service_type: str
     model_name: Optional[str] = None  # LLM服务专用：模型名称

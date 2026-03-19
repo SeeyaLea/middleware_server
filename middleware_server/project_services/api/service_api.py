@@ -6,6 +6,8 @@ date:2025/11/19
 from concurrent.futures import ThreadPoolExecutor
 import json
 from typing import Optional, Awaitable
+
+from requests import delete
 from pydantic import ValidationError
 from tornado import web
 from tornado.concurrent import run_on_executor
@@ -40,7 +42,7 @@ class BaseHandler(web.RequestHandler):
             return None, validation_error.errors()
 
 
-class AddService(BaseHandler):
+class Service(BaseHandler):
     """添加服务"""
 
     interval = 1
@@ -54,6 +56,7 @@ class AddService(BaseHandler):
 
     @run_on_executor
     def post(self):
+        """添加服务"""
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
@@ -76,21 +79,27 @@ class AddService(BaseHandler):
             self.write(result)
             self.finish()
 
-
-class DeleteService(BaseHandler):
-    """删除服务"""
-
-    nterval = 1
-    executor = ThreadPoolExecutor(10)
-
-    def prepare(self):
-        permission = check_permission(self.request)
-        if not permission[0]:
-            self.write(json.dumps({"status": 209, "message": permission[1]}))
-            self.finish()
+    @run_on_executor
+    def put(self):
+        """更新服务"""
+        self.set_header("Content-type", "application/json")
+        self.set_header("Connection", "close")
+        self.set_header("Server", "TornadoServer/6.4")
+        try:
+            data = json.loads(self.request.body)  # 获得请求参数
+            generate_logs(data, api_name="UpdateService")
+            result_json = ServiceView().update_service(data)
+            self.write(result_json)
+        except Exception as e:
+            generate_logs(e, log_type="except")  # 添加系统日志
+            result_json = json.dumps(
+                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+            )
+            self.write(result_json)
 
     @run_on_executor
-    def post(self):
+    def delete(self):
+        """删除服务"""
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")
@@ -107,34 +116,64 @@ class DeleteService(BaseHandler):
             self.write(result_json)
 
 
-class UpdateService(BaseHandler):
-    """更新服务"""
+# class DeleteService(BaseHandler):
+#     """删除服务"""
 
-    interval = 1
-    executor = ThreadPoolExecutor(10)
+#     nterval = 1
+#     executor = ThreadPoolExecutor(10)
 
-    def prepare(self):
-        permission = check_permission(self.request)
-        if not permission[0]:
-            self.write(json.dumps({"status": 209, "message": permission[1]}))
-            self.finish()
+#     def prepare(self):
+#         permission = check_permission(self.request)
+#         if not permission[0]:
+#             self.write(json.dumps({"status": 209, "message": permission[1]}))
+#             self.finish()
 
-    @run_on_executor
-    def post(self):
-        self.set_header("Content-type", "application/json")
-        self.set_header("Connection", "close")
-        self.set_header("Server", "TornadoServer/6.4")
-        try:
-            data = json.loads(self.request.body)  # 获得请求参数
-            # generate_logs(data, api_name="UpdateService")
-            result_json = ServiceView().update_service(data)
-            self.write(result_json)
-        except Exception as e:
-            generate_logs(e, log_type="except")  # 添加系统日志
-            result_json = json.dumps(
-                {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
-            )
-            self.write(result_json)
+#     @run_on_executor
+#     def post(self):
+#         self.set_header("Content-type", "application/json")
+#         self.set_header("Connection", "close")
+#         self.set_header("Server", "TornadoServer/6.4")
+#         try:
+#             data = json.loads(self.request.body)  # 获得请求参数
+#             generate_logs(data, api_name="DeleteService")
+#             result_json = ServiceView().delete_service(data)
+#             self.write(result_json)
+#         except Exception as e:
+#             generate_logs(e, log_type="except")  # 添加系统日志
+#             result_json = json.dumps(
+#                 {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+#             )
+#             self.write(result_json)
+
+
+# class UpdateService(BaseHandler):
+#     """更新服务"""
+
+#     interval = 1
+#     executor = ThreadPoolExecutor(10)
+
+#     def prepare(self):
+#         permission = check_permission(self.request)
+#         if not permission[0]:
+#             self.write(json.dumps({"status": 209, "message": permission[1]}))
+#             self.finish()
+
+#     @run_on_executor
+#     def post(self):
+#         self.set_header("Content-type", "application/json")
+#         self.set_header("Connection", "close")
+#         self.set_header("Server", "TornadoServer/6.4")
+#         try:
+#             data = json.loads(self.request.body)  # 获得请求参数
+#             generate_logs(data, api_name="UpdateService")
+#             result_json = ServiceView().update_service(data)
+#             self.write(result_json)
+#         except Exception as e:
+#             generate_logs(e, log_type="except")  # 添加系统日志
+#             result_json = json.dumps(
+#                 {"status": 202, "data": None, "message": "请求异常,稍后再试!"}
+#             )
+#             self.write(result_json)
 
 
 class GetServiceList(BaseHandler):
@@ -240,7 +279,7 @@ class StartOrStopService(BaseHandler):
             self.finish()
 
     @run_on_executor
-    def post(self):
+    def put(self):
         self.set_header("Content-type", "application/json")
         self.set_header("Connection", "close")
         self.set_header("Server", "TornadoServer/6.4")

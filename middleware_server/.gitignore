@@ -1,1 +1,8 @@
 logs/
+.ruff_cache/
+__pycache__/
+.gitignore
+*/__pycache__/
+project_services/*/__pycache__
+.cursor/
+__pycache__/

@@ -409,8 +409,8 @@ def _check_service_permission(res_body, auth_type):
             return [False, token_de[1]]
 
         token_dict = token_de[1]
-        user_id = token_dict.get("user_id", "")
-        hide_user_id = token_dict.get("hide_user_id", "")
+        user_id = token_dict.get("user_id", None)
+        hide_user_id = token_dict.get("hide_user_id", None)
 
 
         if not user_id and not hide_user_id:

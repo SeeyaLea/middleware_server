@@ -55,6 +55,11 @@ from project_services.services.unpuzzle_service import (
     send_unpuzzle_register_request,
     send_unpuzzle_unregister_request,
 )
+from project_services.config import (
+    PUZZLEVISION_DEPLOY_BASE_URL,
+    PUZZLEOMNI_DEPLOY_BASE_URL,
+    DEPLOY_UNREGISTER_URL,
+)
 from project_services.services.llm import test_openai_connectivity_sync
 
 
@@ -87,13 +92,14 @@ class ServiceView:
         return self._get_service_tags_batch([service_id]).get(service_id, [])
 
     def _get_service_tags_batch(self, service_ids):
-        """批量获取多个服务的标签，返回 {service_id: [{"tag_key": ..., "tag_value": ...}, ...]}"""
+        """批量获取多个服务的标签，返回 {service_id: [{"tag_id": ..., ""tag_key": ..., "tag_value": ...}, ...]}"""
         if not service_ids:
             return {}
         try:
             rows = (
                 self.session01.query(
                     ServiceDomainTagMapping.service_id,
+                    DomainTag.id,
                     DomainTag.tag_key,
                     DomainTag.tag_value,
                 )
@@ -102,8 +108,8 @@ class ServiceView:
                 .all()
             )
             result = {}
-            for sid, key, value in rows:
-                result.setdefault(sid, []).append({"tag_key": key, "tag_value": value})
+            for sid, tag_id, key, value in rows:
+                result.setdefault(sid, []).append({"tag_id":tag_id, "tag_key": key, "tag_value": value})
             return result
         except Exception:
             return {}
@@ -243,6 +249,11 @@ class ServiceView:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
             user_id = request.res_data.user_id
+            if user_id == "01khadjtm97q9c3dbpf7hd135f":
+                base_url = PUZZLEOMNI_DEPLOY_BASE_URL
+            else:
+                base_url = PUZZLEVISION_DEPLOY_BASE_URL
+
             current_role = request.current_role
             service_id = request.service_id
 
@@ -272,9 +283,10 @@ class ServiceView:
             # 第一步：对 unpuzzle_mcp 类型的服务发送注销请求
             failed_services = []
             for service in services_to_delete:
-                if service.service_type == "mcp":
+                if service.service_type == "mcp" and service.is_internal:
                     success, response_data = send_unpuzzle_unregister_request(
-                        service.service_id
+                        deploy_url=base_url + DEPLOY_UNREGISTER_URL,
+                        service_id=service.service_id
                     )
                     if not success:
                         LogSprint.error(
@@ -290,6 +302,33 @@ class ServiceView:
                                 "error": response_data,
                             }
                         )
+
+                    if user_id == "01khadjtm97q9c3dbpf7hd135f":
+                        # 向 Puzzle omni 删除模型
+                        try:
+                            model_id = getattr(service.extra_info, "model_id", None)
+                            if not model_id:
+                                raise Exception("model id is not found.")
+                            delete_model_url = f"http://10.201.0.12:15021/models/deleteModel/{model_id}"
+                            resp = requests.delete(delete_model_url, timeout=10)
+                            if resp.status_code != 200:
+                                LogSprint.error(
+                                    "服务 %s (ID: %s) 删除模型请求失败, model_id: %s, 状态码: %s, 响应: %s",
+                                    service.service_name,
+                                    service.service_id,
+                                    model_id,
+                                    resp.status_code,
+                                    resp.text,
+                                )
+                        except Exception as del_e:
+                            LogSprint.error(
+                                "服务 %s (ID: %s) 删除模型请求异常, model_id: %s, 错误: %s",
+                                service.service_name,
+                                service.service_id,
+                                model_id,
+                                str(del_e),
+                            )
+
 
             if failed_services:
                 return result_json(
@@ -389,27 +428,38 @@ class ServiceView:
                 .filter(ServiceTable.service_id == request.service_id)
                 .first()
             )
-            credential_type = request.credential_type
-            secret_encrypted = request.secret_encrypted
-            if result:
-                result.service_name = request.service_name
-                result.description = request.description
-                result.service_url = request.service_url
-                result.logo_img = request.logo_img
+            if not result:
+                return result_json(RE_FAILED, "组织内不存在该MCP服务")
+
+            updatable = {
+                "service_name": request.service_name,
+                "description": request.description,
+                "service_type": request.service_type,
+                "service_subtype": request.service_subtype,
+                "is_internal": request.is_internal,
+                "service_url": request.service_url,
+                "logo_img": request.logo_img,
+                "visibility": request.visibility,
+                "version": request.version,
+                "change_log": request.change_log,
+            }
+            for attr, value in updatable.items():
+                if value is not None:
+                    setattr(result, attr, value)
+
+            if request.credential_type and request.secret_encrypted:
+                result.credential_type = request.credential_type
+                result.secret_encrypted = request.secret_encrypted
+
+            if request.service_tag is not None:
                 self._save_service_tags(request.service_id, request.service_tag)
-                if credential_type and secret_encrypted:
-                    result.credential_type = credential_type
-                    result.secret_encrypted = secret_encrypted
-                result.visibility = request.visibility
-                result.version = request.version
-                # result.change_log = body["change_log"]
-                result.update_date = datetime.strftime(
-                    datetime.now(), "%Y-%m-%d %H:%M:%S"
-                )
-                self.session01.commit()
-                get_mcp_tools({"service_id": request.service_id})
-                return result_json(RE_SUCCESS, "更新服务成功")
-            return result_json(RE_FAILED, "组织内不存在该MCP服务")
+
+            result.update_date = datetime.strftime(
+                datetime.now(), "%Y-%m-%d %H:%M:%S"
+            )
+            self.session01.commit()
+            get_mcp_tools({"service_id": request.service_id})
+            return result_json(RE_SUCCESS, "更新服务成功")
         except Exception as e:
             LogSprint.error(
                 "\033[1;31m 在%s的第%d行发生错误: %s \033[0m",
@@ -488,7 +538,8 @@ class ServiceView:
                     ),
                     "description": result.description,
                     "service_url": result.service_url,
-                    "service_tag": self.get_service_tag_name(_detail_tags),
+                    # "service_tag": self.get_service_tag_name(_detail_tags),
+                    "service_tag": _detail_tags,
                     "visibility": result.visibility,
                     "status": status,
                     "org_name": org_name,
@@ -1271,8 +1322,8 @@ class ServiceView:
             body (dict): 包含服务参数的字典，包含以下字段：
                 - service_id (str, optional): 服务ID
                 - service_name (str): 服务名称
-                - secret_encrypted (str, optional): 加密后的密钥，默认为空字符串
-                - credential_type (str, optional): 认证类型，默认为空字符串
+                - secret_encrypted (str, optional): 加密后的密钥，默认为None
+                - credential_type (str, optional): 认证类型，默认为None
                 - service_url (str): 服务URL
                 - service_type (str, optional): 服务类型，"MCP"或"LLM"，默认为"MCP"
                 - model_name (str, optional): LLM服务专用，模型名称
@@ -1288,8 +1339,9 @@ class ServiceView:
                 return result_json(RE_FAILED, f"参数验证失败: {error}")
 
             service_id = request.service_id
-            # secret_encrypted = request.secret_encrypted
-            # credential_type = request.credential_type
+
+            secret_encrypted = getattr(request, "secret_encrypted", None)
+            credential_type = getattr(request, "credential_type", None)
             # service_url = request.service_url
             service_type = request.service_type
             # model_name = request.model_name
@@ -1302,14 +1354,13 @@ class ServiceView:
                 return result_json(RE_FAILED, f"无服务ID: {service_id}")
 
             service_url = ser.service_url
-            credential_type = ser.credential_type
-            secret_encrypted = ser.secret_encrypted
+            credential_type = credential_type if credential_type else ser.credential_type
+            secret_encrypted = secret_encrypted if secret_encrypted else ser.secret_encrypted
             service_name = ser.service_name
 
             # 根据服务类型选择测试方法
             if service_type == "llm":
                 # 测试LLM服务连通性
-
                 success, message, _ = test_openai_connectivity_sync(
                     url=service_url,
                     openai_api_key=secret_encrypted,
@@ -1468,7 +1519,7 @@ class ServiceView:
 
         Args:
             body (dict): 请求参数
-                - group_id (int, optional): 标签分组ID，不传则返回全部
+                - tag_group_id (int, optional): 标签分组ID，不传则返回全部
                 - res_data (dict): 用户信息
 
         Returns:

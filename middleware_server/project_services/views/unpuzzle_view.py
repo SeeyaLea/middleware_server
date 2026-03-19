@@ -10,7 +10,7 @@ import requests
 import json
 import os
 
-from project_services.models.service import ServiceTable
+from project_services.models.service import ServiceTable, UserServiceTable
 from project_services.models.tag import DomainTag, ServiceDomainTagMapping, TagGroup
 from project_services.database.pg_connection import DBSession
 from project_services.utils.public_tools import (
@@ -21,9 +21,11 @@ from project_services.utils.public_tools import (
 from project_services.database.redis_connection import redis_connection_method
 from project_services.services.os_logs import LogSprint
 from project_services.config import (
-    UNPUZZLE_MCP_REGISTER_URL,
-    UNPUZZLE_MCP_LOAD_MODEL_URL,
-    UNPUZZLE_MCP_UNLOAD_MODEL_URL,
+    PUZZLEVISION_DEPLOY_BASE_URL,
+    PUZZLEOMNI_DEPLOY_BASE_URL,
+    DEPLOY_REGISTER_URL,
+    DEPLOY_UNLOAD_MODEL_URL,
+    DEPLOY_LOAD_MODEL_URL
 )
 from project_services.services.unpuzzle_service import send_unpuzzle_register_request
 from project_services.services.approve_service import process_service_register_approval
@@ -74,6 +76,11 @@ class UnPuzzleView(object):
             # 获取用户和组织信息
             org_id = body["res_data"]["org_info"]["org_id"]
             user_id = body["res_data"]["user_id"]
+            if user_id == "01khadjtm97q9c3dbpf7hd135f":
+                base_url = PUZZLEOMNI_DEPLOY_BASE_URL
+            else:
+                base_url = PUZZLEVISION_DEPLOY_BASE_URL
+
 
             # 获取请求参数
             server_type = body.get("server_type", "")
@@ -87,6 +94,7 @@ class UnPuzzleView(object):
             model_config_path = body.get("model_config_path", None)
             data_type = body.get("data_type", "").upper()
             task_type = body.get("task_type", "").lower()
+            extra_info = body.get("extra_info", {})
 
             # 根据 model_config_path 构建 model_config_path
             if not model_config_path:
@@ -129,6 +137,7 @@ class UnPuzzleView(object):
                 status="DRAFT",
                 create_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
                 update_date=datetime.strftime(datetime.now(), "%Y-%m-%d %H:%M:%S"),
+                extra_info=extra_info
             )
 
             self.session01.add(service_info)
@@ -174,12 +183,13 @@ class UnPuzzleView(object):
                         .first()
                     )
                     if data_type_tag:
-                        self.session01.add(
-                            ServiceDomainTagMapping(
-                                service_id=service_id,
-                                domain_tag_id=data_type_tag.id,
+                        if not server_tag or data_type_tag.id not in server_tag:
+                            self.session01.add(
+                                ServiceDomainTagMapping(
+                                    service_id=service_id,
+                                    domain_tag_id=data_type_tag.id,
+                                )
                             )
-                        )
                     else:
                         LogSprint.warning(
                             "data_type '%s' 在 data_type 标签分组中未找到对应标签，跳过自动绑定",
@@ -190,8 +200,9 @@ class UnPuzzleView(object):
                         "tag_groups 中未找到 group_key='data_type' 的分组，跳过自动绑定"
                     )
 
-            # 向 MCP 部署服务端发送注册请求
+            # 向部署服务端发送注册请求
             success, response_data = send_unpuzzle_register_request(
+                deploy_url=base_url + DEPLOY_REGISTER_URL,
                 service_id=service_id,
                 data_type=data_type,
                 task_type=task_type,
@@ -207,7 +218,7 @@ class UnPuzzleView(object):
                 self.session01.commit()
                 return result_json(
                     RE_SUCCESS,
-                    "UnPuzzle 模型部署请求已提交",
+                    f"{server_type}模型部署请求已提交",
                     {"service_id": service_id, "register_response": response_data},
                 )
             else:
@@ -289,6 +300,32 @@ class UnPuzzleView(object):
                     post_commit_actions,
                 )
 
+                # 若服务所属组织为PuzzleOmni，自动为指定用户订阅该服务
+                auto_subscribe_org_id = "01khaehgphp7bfstftezavm29f"
+                auto_subscribe_user_id = "01khadjtm97q9c3dbpf7hd135f"
+                if service_info.org_id == auto_subscribe_org_id:
+                    existing_subscription = (
+                        self.session01.query(UserServiceTable)
+                        .filter(
+                            UserServiceTable.service_id == service_info.service_id,
+                            UserServiceTable.user_id == auto_subscribe_user_id,
+                        )
+                        .first()
+                    )
+                    if not existing_subscription:
+                        new_subscription = UserServiceTable(
+                            service_id=service_info.service_id,
+                            user_id=auto_subscribe_user_id,
+                            subscribe_status="APPROVED",
+                            subscribe_date=datetime.strftime(
+                                datetime.now(), "%Y-%m-%d %H:%M:%S"
+                            ),
+                        )
+                        self.session01.add(new_subscription)
+                        LogSprint.info(
+                            f"自动订阅: 用户 {auto_subscribe_user_id} 已订阅服务 {service_info.service_id}"
+                        )
+
                 self.session01.commit()
 
                 for action in post_commit_actions:
@@ -355,6 +392,12 @@ class UnPuzzleView(object):
             # 获取请求参数
             service_id = body.get("service_id")
 
+            user_id = body["res_data"]["user_id"]
+            if user_id == "01khadjtm97q9c3dbpf7hd135f":
+                base_url = PUZZLEOMNI_DEPLOY_BASE_URL
+            else:
+                base_url = PUZZLEVISION_DEPLOY_BASE_URL
+
             # 参数校验
             if not service_id:
                 return result_json(RE_FAILED, "service_id 不能为空")
@@ -394,7 +437,7 @@ class UnPuzzleView(object):
 
             try:
                 response = requests.post(
-                    UNPUZZLE_MCP_LOAD_MODEL_URL,
+                    base_url + DEPLOY_LOAD_MODEL_URL,
                     json=load_data,
                     headers={"Content-Type": "application/json"},
                     timeout=60,
@@ -478,6 +521,11 @@ class UnPuzzleView(object):
         try:
             # 获取请求参数
             service_id = body.get("service_id")
+            user_id = body["res_data"]["user_id"]
+            if user_id == "01khadjtm97q9c3dbpf7hd135f":
+                base_url = PUZZLEOMNI_DEPLOY_BASE_URL
+            else:
+                base_url = PUZZLEVISION_DEPLOY_BASE_URL
 
             # 参数校验
             if not service_id:
@@ -512,7 +560,7 @@ class UnPuzzleView(object):
 
             try:
                 response = requests.post(
-                    UNPUZZLE_MCP_UNLOAD_MODEL_URL,
+                    base_url + DEPLOY_UNLOAD_MODEL_URL,
                     json=unload_data,
                     headers={"Content-Type": "application/json"},
                     timeout=60,

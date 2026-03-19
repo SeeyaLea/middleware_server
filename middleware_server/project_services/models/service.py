@@ -6,6 +6,7 @@ date:2025/11/19
 from datetime import datetime
 
 from sqlalchemy import Integer, String, Text, Column, DateTime, Boolean
+from sqlalchemy.dialects.postgresql import JSONB
 
 from project_services.database.pg_connection import my_engine
 from project_services.models.base import Base
@@ -79,6 +80,7 @@ class ServiceTable(Base):
         nullable=True,
         comment="模型状态: UNLOADED(未加载), LOADING(加载中), LOADED(已加载), FAILED(加载失败)",
     )
+    extra_info = Column(JSONB)
 
 
 class McpToolsTable(Base):
